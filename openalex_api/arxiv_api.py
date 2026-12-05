@@ -1,4 +1,5 @@
 """Source-specific retrieval without changing OpenAlex raw-record contracts."""
+import json
 from fastapi import HTTPException
 
 from . import arxiv_pipeline as source, arxiv_index
@@ -15,6 +16,19 @@ def current(release=None):
         raise HTTPException(503, str(error)) from error
 
 
+def hydrate_numbers(m, keys, numbers, backend):
+    """Use the source's sorted key, verifying each index number/identifier pair."""
+    numbers = [int(n) for n in numbers]
+    if len(keys) != len(numbers) or len(set(keys)) != len(keys) or len(set(numbers)) != len(numbers) or any(n <= 0 for n in numbers):
+        raise RuntimeError('arXiv index identities are invalid')
+    if not keys:
+        return {}
+    rows = backend.ch(f"SELECT number,id,record,links FROM {source.table(m)}.records FINAL WHERE number IN ({','.join(map(str,numbers))}) FORMAT JSONEachRow")
+    if {(int(r['number']),r['id']) for r in rows} != set(zip(numbers,keys)) or len(rows) != len(keys):
+        raise RuntimeError('arXiv search/hydration identity mismatch')
+    return {r['id']:json.loads(r['record']) | dict(version_links=json.loads(r['links']),source_release=m['release']) for r in rows}
+
+
 def listing(backend, client, params, per_page=25, cursor=None):
     release = None
     if cursor:
@@ -24,7 +38,7 @@ def listing(backend, client, params, per_page=25, cursor=None):
     m = current(release)
     hits,next_cursor = arxiv_index.search(client,m,params,per_page,cursor)
     keys = [h['_source']['original_id'] for h in hits['hits']]
-    records = source.hydrate(m,keys,backend)
+    records = hydrate_numbers(m,keys,[h['_id'] for h in hits['hits']],backend)
     if len(records) != len(keys) or len(set(keys)) != len(keys):
         raise RuntimeError('arXiv search/hydration mismatch')
     return dict(meta=dict(count=hits['total'],count_relation='eq',next_cursor=next_cursor,
@@ -95,7 +109,7 @@ def export_rows(plan, after, backend, limit):
             client.close()
         keys = [h['_source']['original_id'] for h in data['hits']['hits']]
         numbers = [int(h['_id']) for h in data['hits']['hits']]
-    found = source.hydrate(m,keys,backend)
+    found = hydrate_numbers(m,keys,numbers,backend)
     if len(found) != len(keys):
         raise RuntimeError('arXiv export hydration mismatch')
     return [(str(n),found[k]) for n,k in zip(numbers,keys)]

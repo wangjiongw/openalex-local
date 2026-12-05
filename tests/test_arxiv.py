@@ -180,3 +180,19 @@ def test_cached_evidence_matches_direct_linking_and_preserves_ambiguity(tmp_path
         assert pipeline.exact_links([r],cache,'demo')==pipeline.exact_links([r],b,'demo')
         c.execute('DELETE FROM link_works')
         with pytest.raises(RuntimeError,match='incomplete'):pipeline.exact_links([r],cache,'demo')
+
+
+def test_number_hydration_checks_identity_and_preserves_payload():
+    from openalex_api import arxiv_api
+    from unittest.mock import Mock
+    m={'release':'fixture'};b=Mock()
+    b.ch.return_value=[dict(number=7,id='arxiv:1001.0001',record=json.dumps({'id':'arxiv:1001.0001','title':'Paper'}),links='{}')]
+    result=arxiv_api.hydrate_numbers(m,['arxiv:1001.0001'],[7],b)
+    assert result['arxiv:1001.0001']['title']=='Paper'
+    assert result['arxiv:1001.0001']['source_release']=='fixture'
+    assert 'WHERE number IN (7)' in b.ch.call_args.args[0]
+    with pytest.raises(RuntimeError,match='identity mismatch'):
+        arxiv_api.hydrate_numbers(m,['arxiv:1001.0002'],[7],b)
+    with pytest.raises(RuntimeError,match='invalid'):
+        arxiv_api.hydrate_numbers(m,['arxiv:1001.0001']*2,[7,7],b)
+    b.ch.reset_mock();assert arxiv_api.hydrate_numbers(m,[],[],b)=={};b.ch.assert_not_called()
