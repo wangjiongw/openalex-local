@@ -1,8 +1,19 @@
-# v0.5.0 scope and operations
+# v0.6.0 scope and operations
+
+## v0.6.0 maintenance baseline
+
+Published indexes are the default work-list scope. Explicit `search_scope=metadata`
+retains full imported predicates; exact identifier lookups retain imported coverage.
+Query exports use the same decision. See [coverage and migration](API-COVERAGE.md)
+and the [release notes](releases/v0.6.0.md).
+
+Bounded SQL processing and rc10 read compatibility are delivered. Existing indexes
+and qualified relationships are reused; software deployment and data publication
+remain separate. Earlier milestone sections below describe delivery history.
 
 [中文](RELEASE.zh-CN.md) · [Documentation](INDEX.md)
 
-Git tag: `v0.5.0`. Package/API version: `0.5.0` (PEP 440). This is a
+Git tag: `v0.6.0`. Package/API version: `0.6.0` (PEP 440). This is a
 GitHub stable release of the existing toolchain, not a new production dataset.
 Existing data requires explicit compatibility checks and controlled publication; publishing source does not automatically upgrade other installations.
 
@@ -51,7 +62,7 @@ through GitHub; no PyPI publication or bundled engine/data archive is required.
 
 Keep these separately from Git:
 
-- The original snapshot, manifests, license and release notes.
+- Raw import inputs, if retained, with their manifests, license and release notes.
 - Private workspace configuration, keys and engine installation identities.
 - ClickHouse persistent data and metadata generation/checkpoints/audit receipts.
 - Collection exports and all immutable index snapshots, manifests, receipts and
@@ -61,6 +72,24 @@ Keep these separately from Git:
 
 A wheel or source checkout alone cannot restore a literature database. Git is
 not a data backup. Do not delete published dependencies during source cleanup.
+
+### Running independently after import
+
+A normal imported workspace serves metadata and citations from its local
+ClickHouse data, and text search from its published indexes. Optional arXiv
+search uses the imported source records and its sealed index. These query paths
+do not reopen the original OpenAlex or arXiv input files. Keep database data,
+published manifests, index snapshots and referenced parent segments inside the
+workspace. Manticore may restore working files to temporary Pod storage; its
+persistent index snapshots must remain available in the workspace.
+
+Generation manifests, source releases and import ledgers retain original input
+paths as provenance. They are not live pointers used to hydrate query results.
+Removing those strings does not free dataset space and can invalidate processing
+identity. Keep them unchanged. Reading or auditing the original input again,
+resuming an unfinished import, or rebuilding the metadata database requires that
+input to be available. A read-only adopted workspace is a different case: it
+continues to depend on the source deployment described by its adoption contract.
 
 ## Restart, reuse and rollback
 
@@ -97,8 +126,7 @@ unchanged release code and unchanged production pointers/manifests.
 - Text search covers only published indexes; Earth candidates are not all fields.
 - Raw JSON preservation does not make every field an indexed filter. Some metadata
   statistics/sampling exist, but arbitrary text+aggregation combinations do not.
-- Bibliographic text matching returns uncalibrated candidates. Version grouping,
-  publication-first display and automatic duplicate merging are not supplied.
+- Bibliographic text matching returns uncalibrated candidates. Validated version groups can prefer published details; automatic search-result folding is not supplied.
 - Source abstracts/references/content may be missing. Index rebuilding cannot
   reconstruct data absent from the snapshot.
 - PDF/TEI downloads, Parquet import, continuous updates, deleted/merged ID handling,
@@ -109,7 +137,7 @@ unchanged release code and unchanged production pointers/manifests.
   that deployment's evidence. This source release does not claim their root cause
   was fixed; current checks must report any reproduced storage error.
 
-No compulsory 24-hour observation applies. v0.5.0 freezes the documented local API
+No compulsory 24-hour observation applies. v0.6.0 freezes the documented local API
 and toolchain, reusing compatible existing indexes. Reproduced defects receive
 maintenance fixes; broader official API parity is not a stable-release gate.
 A source release does not automatically switch another installation.

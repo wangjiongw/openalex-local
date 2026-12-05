@@ -60,6 +60,36 @@ finally:c.sql('DROP TABLE '+table);c.close()
 """
 
 
+MEMORY_SQL_CHECK = r"""
+from openalex_api.backend import Backend
+from openalex_api import versions_full as f, version_progress
+b=Backend(writer=True)
+try:
+ b.ch('CREATE DATABASE oa_memory_fixture')
+ b.ch('CREATE DATABASE oa_versions_memory_fixture')
+ b.ch('CREATE TABLE oa_memory_fixture.features (id String,payload String) ENGINE=ReplacingMergeTree ORDER BY id')
+ for name in ['members','coverage']:
+  b.ch(f'CREATE TABLE oa_versions_memory_fixture.{name} (id String) ENGINE=ReplacingMergeTree ORDER BY id')
+ b.ch("INSERT INTO oa_memory_fixture.features SELECT concat('W',toString(number)), '{\"stratum\":\"core\"}' FROM numbers(2000000)")
+ for _ in range(2):
+  b.ch("INSERT INTO oa_versions_memory_fixture.coverage SELECT concat('W',toString(number)) FROM numbers(1000000)")
+ b.ch("INSERT INTO oa_versions_memory_fixture.members VALUES ('W1'),('W4999'),('W1900000'),('W9999999')")
+ m=dict(release='memory_fixture',feature_database='oa_memory_fixture',counts={'covered_works':1000000},expected_works=2000000,seed=42,pilot_size=100,batch_size=100)
+ assert version_progress.compute(m,b)['associated_records']==2
+ for stratum in [None,'core']:
+  m['stratum']=stratum
+  query=f.sample_selection_sql(m,dict(schema=2,release='memory_fixture')).replace('max_bytes_in_join=268435456','max_bytes_in_join=4194304')
+  actual=b.ch(query+' FORMAT JSONEachRow')
+  order='id' if stratum else "sipHash64(concat(id,'42'))"
+  expected=b.ch(f'SELECT id FROM oa_memory_fixture.features FINAL WHERE id NOT IN (SELECT id FROM oa_versions_memory_fixture.coverage FINAL) ORDER BY {order} LIMIT 100 FORMAT JSONEachRow')
+  assert actual==expected,(stratum,actual,expected)
+ print('Native bounded memory queries equal original set/order semantics')
+finally:
+ for name in ['oa_memory_fixture','oa_versions_memory_fixture']:b.ch('DROP DATABASE IF EXISTS '+name)
+ b.close()
+"""
+
+
 @pytest.mark.skipif(os.environ.get('OPENALEX_NATIVE_E2E') != '1', reason='requires native engine downloads')
 @pytest.mark.parametrize("profile", ["metadata", "earth_sciences"])
 def test_native_pipeline_publish_restore_and_resume(tmp_path, profile):
@@ -116,6 +146,7 @@ def test_native_pipeline_publish_restore_and_resume(tmp_path, profile):
     run('engines', 'ensure', *options, *(['--search'] if profile == 'earth_sciences' else []))
     try:
         run('pipeline', 'run', '--generation', 'demo', '--profile', profile, '--until', 'published')
+        subprocess.run([sys.executable,'-c',MEMORY_SQL_CHECK],env=os.environ|dict(OPENALEX_HOME=str(workspace)),check=True,timeout=120)
         state = workspace / 'var/generations/demo/pipeline.json'
         before = state.read_bytes()
         run('pipeline', 'resume', '--generation', 'demo', '--profile', profile, '--until', 'published')

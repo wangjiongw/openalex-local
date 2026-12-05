@@ -22,7 +22,8 @@ def compute(m,b):
     from . import versions_full as f
     count=int(b.ch(f'''SELECT count() n FROM {m['feature_database']}.features FINAL
       WHERE id IN (SELECT id FROM {f.table(m)}.members FINAL)
-      AND id IN (SELECT id FROM {f.table(m)}.coverage FINAL)
+      AND id IN (SELECT id FROM {f.table(m)}.coverage FINAL
+        WHERE id IN (SELECT id FROM {f.table(m)}.members FINAL))
       SETTINGS max_threads=4,max_memory_usage=8589934592 FORMAT JSONEachRow''')[0]['n'])
     checked=m['counts']['covered_works']
     if not 0<=count<=checked<=m['expected_works']:raise RuntimeError('progress scope reconciliation failed')

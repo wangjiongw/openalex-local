@@ -216,17 +216,21 @@ def tables(m,b):
     b.ch(f'CREATE TABLE IF NOT EXISTS {db}.members (id String,group_id String) ENGINE=ReplacingMergeTree ORDER BY id')
 
 
+def sample_selection_sql(m, parent):
+    where=" WHERE JSONExtractString(payload,'stratum')="+sql_string(m['stratum']) if m.get('stratum') else ''
+    source=f"(SELECT id FROM {m['feature_database']}.features FINAL{where}) f"
+    if parent.get('schema',1)==2:
+        source+=f" LEFT ANTI JOIN (SELECT id FROM {table(parent)}.coverage FINAL) c ON f.id=c.id"
+    order='f.id' if m.get('stratum') else f"sipHash64(concat(f.id,{sql_string(str(m['seed']))}))"
+    limit=m['batch_size'] if m.get('stratum') else m['pilot_size']
+    return f"SELECT f.id FROM {source} ORDER BY {order} LIMIT {int(limit)} SETTINGS max_threads=2,max_final_threads=2,max_memory_usage=8589934592,max_bytes_before_external_sort=268435456,join_algorithm='grace_hash',max_bytes_in_join=268435456"
+
+
 def sample(m,b):
     tables(m,b);parent=inputs_parent(m);db=table(m)
-    exclusion=''
     if parent.get('schema',1)==2:
         for name in ('coverage','candidates'):
             b.ch(f'INSERT INTO {db}.{name} SELECT * FROM {table(parent)}.{name} FINAL')
-        exclusion=f"id NOT IN (SELECT id FROM {table(parent)}.coverage FINAL)"
-    conditions=[exclusion] if exclusion else []
-    if m.get('stratum'):conditions.append(f"JSONExtractString(payload,'stratum')={sql_string(m['stratum'])}")
-    where=' WHERE '+' AND '.join(conditions) if conditions else ''
-    order='id' if m.get('stratum') else f"sipHash64(concat(id,{sql_string(str(m['seed']))}))"
     limit=m['batch_size'] if m.get('stratum') else m['pilot_size']
     b.ch(f'CREATE TABLE IF NOT EXISTS {db}.sample_ids (id String) ENGINE=ReplacingMergeTree ORDER BY id')
     receipt=path(m['release'])/'sample-selection.json'
@@ -236,7 +240,7 @@ def sample(m,b):
         if selected['identity']!=identity:raise RuntimeError('sample selection identity changed')
     else:
         # Sorting full payloads exceeds query memory on large collections; rank IDs only.
-        b.ch(f'INSERT INTO {db}.sample_ids SELECT id FROM {m["feature_database"]}.features FINAL{where} ORDER BY {order} LIMIT {int(limit)} SETTINGS max_threads=2,max_final_threads=2,max_memory_usage=8589934592,max_bytes_before_external_sort=268435456')
+        b.ch(f"INSERT INTO {db}.sample_ids " + sample_selection_sql(m, parent))
         selected=dict(identity=identity,**b.ch(f'SELECT count() n,sum(cityHash64(id)) checksum FROM {db}.sample_ids FINAL FORMAT JSONEachRow')[0])
         if not 0<int(selected['n'])<=limit:raise RuntimeError('no unprocessed works or invalid sample cardinality')
         atomic_json(receipt,selected)

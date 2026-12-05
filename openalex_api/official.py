@@ -451,10 +451,37 @@ def source_table(b, meta, entity):
     return table + " FINAL"
 
 
+def works_query_mode(meta, params, filters, legacy_cursor=False):
+    """Keep listing/export coverage identical; never silently widen indexed queries."""
+    from .official_text import SCOPES, FILTER_SEARCH
+    from .search_scopes import validate_scope
+    scope = params.get("search_scope")
+    text = any(k in SCOPES for k in params) or any(k in FILTER_SEARCH for k, _ in filters)
+    if scope == "metadata":
+        if text:
+            raise ValueError("search_scope=metadata does not support text search; use available")
+        return "metadata"
+    if scope is not None:
+        validate_scope(scope)
+    if legacy_cursor:
+        return "metadata"
+    if scope is not None or text:
+        return "manticore"
+    # Exact identifier lists keep complete imported coverage, including unindexed works.
+    if filters and all(field_name("works", k) in {"id", "doi", "ids.doi", "ids.pmid", "ids.pmcid"}
+                       and not v.startswith("!") and v != "null" for k, v in filters):
+        return "metadata"
+    manifest = meta.get("_search_build") or {}
+    return "manticore" if manifest.get("engine") == "manticore" else "metadata"
+
+
 def execute(b, meta, entity, params):
     started = time.monotonic()
     from .search_scopes import validate_scope
-    validate_scope(params.get("search_scope", "available"))
+    if params.get("search_scope") != "metadata":
+        validate_scope(params.get("search_scope", "available"))
+    elif entity != "works":
+        raise ValueError("search_scope=metadata is supported for /works only")
     from .official_text import SCOPES, FILTER_SEARCH
     unknown = set(params) - PARAMS - set(SCOPES)
     if unknown:
@@ -489,18 +516,25 @@ def execute(b, meta, entity, params):
     from .official_text import can_route
     cursor_is_sql = bool(cursor and cursor != "*" and decode_cursor(cursor, config()["cursor_secret"]).get("kind") == "official")
     manifest = meta.get("_search_build") or {}
-    full_entity = not manifest.get("incremental") or manifest.get("entities", {}).get(entity, {}).get("count") == read_generation(meta["generation"])["expected"][entity]["records"]
-    indexed = bool(manifest) and full_entity and not cursor_is_sql and can_route(entity, params, filters)
-    if manifest.get("engine") == "manticore" and entity != "works":
-        indexed = False
-    if not small_directory and (indexed or "search_scope" in params or any(k in SCOPES for k in params) or any(k in FILTER_SEARCH for k, _ in filters)):
+    if entity == "works":
+        use_search = works_query_mode(meta, params, filters, cursor_is_sql) == "manticore"
+    else:
+        full_entity = not manifest.get("incremental") or manifest.get("entities", {}).get(entity, {}).get("count") == read_generation(meta["generation"])["expected"][entity]["records"]
+        indexed = bool(manifest) and full_entity and not cursor_is_sql and can_route(entity, params, filters)
+        if manifest.get("engine") == "manticore":
+            indexed = False
+        use_search = indexed or "search_scope" in params or any(k in SCOPES for k in params) or any(k in FILTER_SEARCH for k, _ in filters)
+    if not small_directory and use_search:
         from .api import require_search, search_listing
         from .official_text import build
 
         require_search(meta, entity)
         if group or sample:
-            raise ValueError("text search with group_by or sample is not implemented yet")
-        body = build(entity, params, filters)
+            raise ValueError("indexed group_by/sample is not supported; use search_scope=metadata without text search")
+        try:
+            body = build(entity, params, filters)
+        except ValueError as error:
+            raise ValueError(str(error) + "; for source metadata predicates use search_scope=metadata") from error
         if entity in ("authors", "institutions"):
             from .catalogs import include_aliases
             include_aliases(body["query"])
@@ -554,6 +588,8 @@ def execute(b, meta, entity, params):
     response_meta = dict(count=min(total, sample) if sample else total, db_response_time_ms=0,
                          page=None if cursor else page, per_page=per_page, groups_count=None,
                          generation=g)
+    if entity == "works":
+        response_meta.update(search_scope="metadata", query_backend="metadata")
     expires = payload["expires"] if payload else time.time() + config()["cursor_ttl"]
     next_cursor = None
     if group:

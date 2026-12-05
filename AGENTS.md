@@ -90,3 +90,11 @@ references relevant to the task. Human-facing documentation starts at
   current behavior and licensing before reuse. Do not import their production
   infrastructure or imply affiliation. Never rewrite released tags/assets for a
   documentation-only change.
+
+## v0.6.0 query scope
+
+`official.works_query_mode` is the shared listing/export scope decision. With a
+published Manticore index, work lists default to the published scope. Explicit
+`search_scope=metadata` on `/works` retains source predicates without text search.
+Exact identifier-only filters retain imported coverage. Preserve old export plans
+and valid SQL cursors; never silently change scope on unsupported predicates.

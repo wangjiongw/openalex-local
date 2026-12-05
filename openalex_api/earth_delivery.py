@@ -275,7 +275,7 @@ async def load_cases(url, cases, records, concurrency, seconds, headers, min_per
                 by_kind={k:dict(requests=len(v),p95_seconds=percentile(v,.95),p99_seconds=percentile(v,.99)) for k,v in by_kind.items()})
 
 
-def check(cases_file, output, base_url=None, phase='auto', load_seconds=0):
+def check(cases_file, output, base_url=None, phase='auto', load_seconds=0, headers=None):
     from .config import ROOT
     code={p.name:file_hash(p) for p in (CODE_ROOT / 'openalex_api').glob('*.py')}
     fixture=read_json(Path(cases_file));output=Path(output);output.mkdir(parents=True,exist_ok=True)
@@ -284,7 +284,9 @@ def check(cases_file, output, base_url=None, phase='auto', load_seconds=0):
         if (not case['path'].startswith('/') or case['path'].startswith('//') or '\\' in case['path']
                 or case['phase'] not in ('metadata','search') or 'api_key' in case['params']):
             raise ValueError('unsafe acceptance case')
-    cfg=config();url=base_url or 'http://127.0.0.1:'+str(cfg['port']);headers={'X-API-Key':cfg['api_keys'][0]}
+    cfg=config();url=base_url or 'http://127.0.0.1:'+str(cfg['port'])
+    if headers is None:
+        headers={'X-API-Key':cfg['api_keys'][0]} if cfg.get('auth_required', True) else {}
     results=[];pending=[];records=fixture['records']
     with httpx.Client(base_url=url,headers=headers,timeout=cfg['query_timeout']+5,trust_env=False) as client:
         state=client.get('/status');state.raise_for_status();before=state.json()

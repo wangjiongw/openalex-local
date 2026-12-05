@@ -6,7 +6,7 @@ Build a local literature metadata and citation service from an OpenAlex snapshot
 you have downloaded. The toolchain reads your local files, preserves complete
 records, and serves a web UI and HTTP API. Optional indexes add efficient text retrieval.
 
-**Stable release: v0.5.0. Package/API: `0.5.0`.**
+**Stable release: v0.6.0. Package/API: `0.6.0`.**
 Start with [native deployment](docs/QUICKSTART.md); see [validation](docs/VALIDATION.md)
 for tested scope rather than assuming full live OpenAlex API parity.
 
@@ -40,7 +40,7 @@ See [architecture and terminology](docs/ARCHITECTURE.md).
 
 Snapshot paths can be outside the workspace. Data, indexes, credentials, engine
 binaries, environments and reports stay outside Git. PDF/TEI downloads, automatic
-version grouping, semantic retrieval and continuous snapshot updates remain
+search-result version folding, semantic retrieval and continuous snapshot updates remain
 future work. Full imported metadata does not mean every field is indexed.
 
 ## Development and further reading

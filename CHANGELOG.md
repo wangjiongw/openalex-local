@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.6.0
+
+- Default indexed work queries and matching export scope; explicit full-metadata mode.
+- Bounded progress statistics and spilling source selection; exact rc10 read compatibility.
+- Keyless remote qualification support and paired stable-release documentation.
+- Existing indexes and qualified relationship releases are reused.
+
 [中文](CHANGELOG.zh-CN.md) · [Documentation](docs/INDEX.md)
 
 ## 0.5.0 — v0.5.0

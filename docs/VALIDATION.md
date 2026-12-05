@@ -145,3 +145,15 @@ Source-derived fixtures establish consistency; they do not measure independent
 retrieval recall or classification precision. Cross-Pod checks require execution
 from an actual remote client and are never inferred from a URL. Optional legacy
 live-backend tests remain skipped unless explicitly opted in.
+
+## v0.6.0 release checks
+
+Scope routing and export planning share the same decision; regression cases cover
+explicit metadata mode, identifier exceptions and historical producers. Native
+metadata/Earth fixtures exercise bounded counting and a spilling anti join over
+two million synthetic feature IDs with duplicate coverage rows. Desktop/mobile
+browser checks retain version selection and reference provenance.
+
+Installation-specific evidence is kept outside Git. Production qualification must
+check the unchanged published relationship pointer, query/export ID parity and
+representative concurrency. A local request does not prove cross-Pod connectivity.

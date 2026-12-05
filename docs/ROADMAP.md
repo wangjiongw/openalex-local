@@ -1,8 +1,19 @@
 # Stable delivery and maintenance
 
+## v0.6.0 maintenance baseline
+
+Published indexes are the default work-list scope. Explicit `search_scope=metadata`
+retains full imported predicates; exact identifier lookups retain imported coverage.
+Query exports use the same decision. See [coverage and migration](API-COVERAGE.md)
+and the [release notes](releases/v0.6.0.md).
+
+Bounded SQL processing and rc10 read compatibility are delivered. Existing indexes
+and qualified relationships are reused; software deployment and data publication
+remain separate. Earlier milestone sections below describe delivery history.
+
 [中文](ROADMAP.zh-CN.md) · [Documentation](INDEX.md)
 
-Current stable release: **v0.5.0**. M0/M1 delivers the optional arXiv source and exact version associations; M2 first batch delivers small metadata directories and work navigation. Existing indexes are reused. See [current status](STATUS.md).
+Current stable release: **v0.6.0**. M0/M1 delivers the optional arXiv source and exact version associations; M2 first batch delivers small metadata directories and work navigation. Existing indexes are reused. See [current status](STATUS.md).
 
 ## v0.3.0: usable local retrieval
 

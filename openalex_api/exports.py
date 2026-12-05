@@ -126,11 +126,11 @@ def prepare(payload, meta):
         if len(params.get('filter','')) > 64000:
             raise ValueError('official export filter exceeds supported bounds')
         filters = official.split_filters(params.get('filter', ''))
-        engine = 'manticore' if 'search_scope' in params or any(k in official_text.SCOPES for k in params) or any(k in official_text.FILTER_SEARCH for k, _ in filters) else 'metadata'
+        engine = official.works_query_mode(meta, params, filters)
         if engine == 'metadata':
             # Validate sort even though bulk output has its own stable order.
             official.sort_fields('works', params.get('sort'))
-            plan.update(kind=engine, where=official.where_sql(meta['generation'], 'works', filters))
+            plan.update(kind=engine, search_scope='metadata', where=official.where_sql(meta['generation'], 'works', filters))
             return plan
         body = official_text.build('works', params, filters)
     require_search(meta, 'works')

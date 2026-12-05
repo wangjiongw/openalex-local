@@ -1,5 +1,26 @@
 # Query coverage and limits
 
+## v0.6.0 stable contract
+
+v0.6.0 reuses published metadata, text indexes and validated relationship releases.
+On installations with a published Manticore work index, `/works` defaults to the
+published index scope, including author and year filters. Responses identify the
+scope; this does not imply all-discipline text coverage. `/v1/works` retains its
+indexed contract. Exact identifier-only filters and DOI/ID details retain complete
+imported metadata coverage. Metadata-only installations retain metadata listing.
+
+Use `/works?search_scope=metadata` explicitly for full imported metadata predicates,
+grouping or sampling. This mode does not accept text search and broad JSON scans
+may reach the existing deadline. Unsupported indexed predicates return an error
+instead of silently switching scope. Query exports use the same scope decision;
+existing export plans and valid historical cursors keep their pinned semantics.
+
+Large version-processing queries use bounded association sets and a spilling anti
+join for source selection. Automatic assessment retains durable SQLite checkpoints,
+its memory guard and unchanged decision rules. Qualified rc10 relationship releases
+remain readable through exact producer compatibility; no reindex or rematching is
+required for this software upgrade. Counts, pagination and exports remain record-based.
+
 [中文](API-COVERAGE.zh-CN.md) · [Documentation](INDEX.md)
 
 The default metadata profile serves source records and citation relationships.
@@ -27,8 +48,7 @@ An out-of-scope paper can still be resolved by DOI/ID and appear in references i
 its metadata was imported, even if its title cannot be searched in the published
 Earth index. Partial snapshots explicitly remain incomplete after publication.
 Author-name search in papers is different from a separately built author entity
-catalog. Preprints and published records retain their original IDs; automatic
-cross-record merging is not performed. The optional [arXiv source](ARXIV.md) adds
+catalog. Preprints and published records retain their original IDs; optional validated version groups associate records without rewriting them. The optional [arXiv source](ARXIV.md) adds
 unique exact DOI links, source-specific search and publication-first details.
 
 Official online ranking, live updates, every API filter/aggregation, every entity

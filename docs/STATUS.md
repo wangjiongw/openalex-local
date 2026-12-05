@@ -1,13 +1,24 @@
 # Current project status
 
+## v0.6.0 maintenance baseline
+
+Published indexes are the default work-list scope. Explicit `search_scope=metadata`
+retains full imported predicates; exact identifier lookups retain imported coverage.
+Query exports use the same decision. See [coverage and migration](API-COVERAGE.md)
+and the [release notes](releases/v0.6.0.md).
+
+Bounded SQL processing and rc10 read compatibility are delivered. Existing indexes
+and qualified relationships are reused; software deployment and data publication
+remain separate. Earlier milestone sections below describe delivery history.
+
 [中文](STATUS.zh-CN.md) · [Documentation](INDEX.md)
 
-**Stable baseline: v0.5.0.** The project is in maintenance for its supported local
+**Stable baseline: v0.6.0.** The project is in maintenance for its supported local
 retrieval workflow. Use the service's `/status`, `/capabilities` and footer version
 to identify an actual installation; a source release does not upgrade deployments
 or publish a dataset. Existing compatible indexes are reused.
 
-Candidate v0.6.0rc10 adds disk-backed automatic version assessment with durable
+v0.6.0 includes the rc10 candidate’s disk-backed automatic version assessment with durable
 page recovery and a configurable memory guard. Decision rules are unchanged.
 Historical matching jobs require verified migration; deployment and full-data
 qualification remain separate from source implementation.
@@ -96,4 +107,4 @@ release rather than assuming every installation still runs the stable baseline.
 The rc9 candidate adds persistent CPU scoring processes, bounded publication-star
 writes, scope-aligned progress and verified checkpoint migration. It reads qualified
 rc8 relationships without changing their producer signatures; upgrade and data
-publication still require separate qualification. Community stable remains v0.5.0.
+publication still require separate qualification. The stable release now includes these changes in v0.6.0.

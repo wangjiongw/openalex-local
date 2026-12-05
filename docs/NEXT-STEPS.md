@@ -1,5 +1,16 @@
 # Next development plan
 
+## v0.6.0 maintenance baseline
+
+Published indexes are the default work-list scope. Explicit `search_scope=metadata`
+retains full imported predicates; exact identifier lookups retain imported coverage.
+Query exports use the same decision. See [coverage and migration](API-COVERAGE.md)
+and the [release notes](releases/v0.6.0.md).
+
+Bounded SQL processing and rc10 read compatibility are delivered. Existing indexes
+and qualified relationships are reused; software deployment and data publication
+remain separate. Earlier milestone sections below describe delivery history.
+
 [中文](NEXT-STEPS.zh-CN.md) · [Current status](STATUS.md) · [Roadmap](ROADMAP.md)
 
 Implementation status reviewed on 2026-11-13 against **v0.5.0**. M0/M1 is delivered in v0.4.0; M2 small-directory search and hierarchy navigation are delivered in v0.4.1. Conservative OpenAlex version details are delivered in v0.5.0 with independent data qualification; see [the workflow](VERSIONS.md). M2 publisher/funder names and award associations follow it. M3–M5 and optional Crossref enrichment remain later work.

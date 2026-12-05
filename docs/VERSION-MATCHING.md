@@ -1,5 +1,16 @@
 # Full-index version matching (v0.6 candidate)
 
+## v0.6.0 maintenance baseline
+
+Published indexes are the default work-list scope. Explicit `search_scope=metadata`
+retains full imported predicates; exact identifier lookups retain imported coverage.
+Query exports use the same decision. See [coverage and migration](API-COVERAGE.md)
+and the [release notes](releases/v0.6.0.md).
+
+Bounded SQL processing and rc10 read compatibility are delivered. Existing indexes
+and qualified relationships are reused; software deployment and data publication
+remain separate. Earlier milestone sections below describe delivery history.
+
 [中文](VERSION-MATCHING.zh-CN.md) · [Version details](VERSIONS.md)
 
 This optional workflow associates separate OpenAlex records. It reuses the

@@ -171,7 +171,7 @@ async function search(event, more = false) {
     if (!more) $("results").replaceChildren();
     for (const r of data.results) $("results").append(card(r,usedEntity));
     if (!data.results.length && !more) $("results").append(node("p",data.meta.earth_complete === false ? "当前已上线集合没有匹配；其余地学文献仍在逐批上线。" : "没有匹配的记录。可以调整检索词或筛选条件。","empty"));
-    const coverageLabel = data.meta.search_scope ? ` · ${data.meta.search_scope === "earth_sciences" ? "广义地球科学" : "全部已上线范围"}` : "";
+    const coverageLabel = data.meta.search_scope ? ` · ${data.meta.search_scope === "metadata" ? "全部已导入元数据" : data.meta.search_scope === "earth_sciences" ? "广义地球科学" : "全部已上线范围"}` : "";
     $("result-count").textContent = `${data.meta.count_relation === "gte" ? "≥ " : ""}${fmt(data.meta.count)} 条${coverageLabel}`;
     nextResults = data.meta.next_cursor ? {entity:usedEntity,route,params:Object.fromEntries(Object.entries(params).filter(([k])=>k!=="cursor")),cursor:data.meta.next_cursor} : null;
     $("more-results").hidden = !nextResults;

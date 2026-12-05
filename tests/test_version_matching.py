@@ -148,7 +148,7 @@ def test_sample_ranks_only_ids_and_resumes_verified_hydration(tmp_path,monkeypat
     b=Mock();b.ch.side_effect=query
     full.sample(m,b)
     ranked=[q for q in queries if q.startswith('INSERT INTO oa_versions_fixture.sample_ids')]
-    assert len(ranked)==1 and 'SELECT id FROM features.features FINAL ORDER BY sipHash64' in ranked[0]
+    assert len(ranked)==1 and 'SELECT id FROM features.features FINAL) f ORDER BY sipHash64' in ranked[0]
     assert 'payload' not in ranked[0] and 'max_memory_usage=8589934592' in ranked[0]
     assert m['selected_works']==2 and json.loads((full.path('fixture')/'sample-progress.json').read_text())['processed']==2
     queries.clear();full.sample(m,b)

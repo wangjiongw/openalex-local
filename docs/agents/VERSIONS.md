@@ -96,3 +96,11 @@ Read `AGENTS.md`, `DEVELOPMENT.md` and the reader guide `../VERSIONS.md`.
 - Migration v2 receipts hash engine-side SHA256 payload digests in ID order.
   Preserve historical producer registrations and old manifests; new producers
   require a new release even when the decision policy is unchanged.
+
+## v0.6.0 stable bounded SQL
+
+Source selection uses a spilling grace-hash anti join with ID-only ordering; progress
+counts restrict coverage to associated members before constructing sets. Preserve
+selection order/limits and count semantics. Registered rc10 producers remain read-only
+compatible with original validation receipts; new processing uses the new signature.
+Do not rewrite an old release or run it under a changed producer.
