@@ -1,5 +1,7 @@
 # Search and durable batch exports
 
+For the full HTTP contract, see the [API reference](API-REFERENCE.md).
+
 ## v0.6.0 maintenance baseline
 
 Published indexes are the default work-list scope. Explicit `search_scope=metadata`
@@ -13,7 +15,7 @@ remain separate. Earlier milestone sections below describe delivery history.
 
 [中文](SEARCH-EXPORT.zh-CN.md) · [Documentation](INDEX.md)
 
-Stable version v0.3.2 (package/API `0.3.2`) retains the qualified entity
+Historical milestone v0.3.2 (then package/API `0.3.2`) retained the qualified entity
 catalogs and durable exports from v0.3.0-rc.1. Catalog construction, physical recovery and mixed
 query/export qualification passed on an existing dataset; see [validation](VALIDATION.md).
 Each installation must build, qualify and publish its own catalogs. Data,
@@ -41,8 +43,9 @@ snapshot recommendations. The reference button shows the length of the source
 `referenced_works` array when available. An empty array means the snapshot did
 not record a structured reference list, not that the paper has no bibliography.
 Preprints and published versions remain independent records and can have different
-reference coverage. Use a published DOI/title to inspect that record; the service
-does not automatically merge versions or fetch missing bibliographies. Unresolved
+reference coverage. Published relationship groups can identify a preferred publication and allow version switching;
+references still belong to the selected original record. The service does not rewrite
+originals or fetch missing bibliographies. See [version relationships](VERSIONS.md). Unresolved
 targets retain their IDs. Failed relation requests are shown as errors; an empty
 response with nonempty source references is flagged as inconsistent.
 
@@ -89,12 +92,13 @@ X-API-Key: <local-key>
 ```
 
 Alternatively, replace `query` with `"identifiers": ["W1", "10.1234/example"]`.
-The two inputs are mutually exclusive. `query.route` accepts only `/v1/works`
-and `/works`, never external URLs. Export queries exclude pagination, cursors,
+The two inputs are mutually exclusive. OpenAlex `query.route` accepts `/v1/works`
+and `/works`, never external URLs. Optional arXiv exports use `source: "arxiv"`
+and `/v1/arxiv/works`; see [arXiv](ARXIV.md). Export queries exclude pagination, cursors,
 grouping, sampling and authentication parameters. They export the complete
-matching set in stable ID order, independently of UI ranking. Official-style
-metadata-only queries cover imported metadata; text queries and `/v1` queries
-cover the published index.
+matching set in stable ID order, independently of UI ranking. With a published work index, `/works` defaults to indexed scope even without
+text. Explicit `search_scope=metadata` and exact identifier-only filters retain
+imported coverage; text and `/v1/works` query exports use the published index.
 
 - Optional `select`: comma-separated top-level original fields for JSONL;
   omit it to preserve the complete source record.

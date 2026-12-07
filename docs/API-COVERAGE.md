@@ -1,5 +1,7 @@
 # Query coverage and limits
 
+For endpoint parameters, response fields and runnable examples, read the [API reference](API-REFERENCE.md).
+
 ## v0.6.0 stable contract
 
 v0.6.0 reuses published metadata, text indexes and validated relationship releases.

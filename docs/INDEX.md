@@ -14,6 +14,7 @@ operate the metadata service before choosing a text-search scope.
 | What do snapshot, workspace, generation and build mean? | [Architecture and concepts](ARCHITECTURE.md) |
 | Which files should I download and where should they go? | [Snapshot formats and acquisition](SNAPSHOT.md) |
 | How do I get a local service running? | [Native Linux quickstart](QUICKSTART.md) |
+| How do I call every API and interpret its results? | [Complete API reference](API-REFERENCE.md) |
 | Which searches and relationships can I query? | [Query coverage](API-COVERAGE.md); running service `/docs` and `/capabilities` |
 | How do I export a full result set or DOI list? | [Search and durable exports](SEARCH-EXPORT.md) |
 | How do I retain, restart, move or roll back a deployment? | [Release and operations](RELEASE.md) |

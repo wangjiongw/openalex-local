@@ -13,6 +13,7 @@ OpenAlex Local 从本地快照建立元数据与引用服务，并允许按需�
 | snapshot、workspace、generation 和 build 分别是什么？ | [架构与核心概念](ARCHITECTURE.zh-CN.md) |
 | 应下载什么文件、存放在哪里？ | [快照格式与获取](SNAPSHOT.zh-CN.md) |
 | 如何启动本地服务？ | [Linux 原生部署](QUICKSTART.zh-CN.md) |
+| 如何调用各接口并理解返回结果？ | [完整 API 使用手册](API-REFERENCE.zh-CN.md) |
 | 能检索哪些字段、查询哪些关系？ | [查询覆盖](API-COVERAGE.zh-CN.md)；运行服务的 `/docs` 和 `/capabilities` |
 | 如何导出完整结果集或 DOI 清单？ | [检索与持久导出](SEARCH-EXPORT.zh-CN.md) |
 | 如何保留数据、重启、迁移或回滚？ | [发布与运维](RELEASE.zh-CN.md) |

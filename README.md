@@ -12,6 +12,8 @@ for tested scope rather than assuming full live OpenAlex API parity.
 
 Current capabilities and known limits are summarized in [project status](docs/STATUS.md).
 
+Read the [complete API reference](docs/API-REFERENCE.md) for parameters, returned fields, citation paging, author workflows and exports.
+
 ## How it works
 
 1. Download a consistent snapshot yourself using the [format/acquisition guide](docs/SNAPSHOT.md).

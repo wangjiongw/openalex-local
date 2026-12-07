@@ -1,5 +1,7 @@
 # 检索与批量导出增强版
 
+完整 HTTP 接口契约见 [API 使用手册](API-REFERENCE.zh-CN.md)。
+
 ## v0.6.0 维护基线
 
 文献列表默认使用已发布索引；显式 `search_scope=metadata` 保留全量元数据条件，
@@ -11,7 +13,7 @@
 
 [English](SEARCH-EXPORT.md) · [文档导航](INDEX.zh-CN.md)
 
-稳定版本为 v0.3.2（包与 API 为 0.3.2），沿用 v0.3.0-rc.1 已验收的检索与导出实现。新功能及已有数据上的目录构建、物理恢复、查询／导出混合验收已通过；验收范围见 [验证说明](VALIDATION.zh-CN.md)。使用者的目录仍须单独构建、验收和发布。数据、私有配置、任务与输出不加入 Git。
+历史里程碑 v0.3.2（当时包与 API 为 0.3.2），沿用 v0.3.0-rc.1 已验收的检索与导出实现。新功能及已有数据上的目录构建、物理恢复、查询／导出混合验收已通过；验收范围见 [验证说明](VALIDATION.zh-CN.md)。使用者的目录仍须单独构建、验收和发布。数据、私有配置、任务与输出不加入 Git。
 
 ## 查询与网页
 
@@ -27,7 +29,8 @@
 引用关系面板区分本文的参考文献、引用本文的文献和快照推荐列表。参考文献按钮在
 源 `referenced_works` 数组存在时显示数组长度。空数组表示快照未记录结构化参考列表，
 不表示论文原文没有参考文献。预印本和正式发表版本仍是独立记录，参考覆盖可能不同；
-可用正式发表 DOI／标题查询另一条记录。系统不自动合并版本，也不在线补齐书目。
+已发布关联组可提供优先发表版本和版本切换；参考文献仍属于当前选中的原始记录。
+系统不改写原记录，也不在线补齐书目，详见[版本关联](VERSIONS.zh-CN.md)。
 未解析的目标保留原始 ID；请求失败显示错误，源参考列表非空而关系接口为空时显示
 一致性异常提示。
 
@@ -64,7 +67,7 @@ X-API-Key: <local-key>
 }
 ```
 
-或用 `"identifiers": ["W1", "10.1234/example"]` 替代 `query`。这两种输入互斥。`query.route` 仅接受 `/v1/works` 或 `/works`，不访问外部 URL。查询不接收分页、cursor、分组、抽样或认证参数；输出为完整匹配集合，按稳定 ID 顺序排列，与网页显示排序独立。官方风格的纯元数据查询覆盖导入的元数据，文本查询及 `/v1` 查询覆盖已发布索引。
+或用 `"identifiers": ["W1", "10.1234/example"]` 替代 `query`。这两种输入互斥。OpenAlex 的 `query.route` 接受 `/v1/works` 或 `/works`，不访问外部 URL；可选 arXiv 导出使用 `source: "arxiv"` 与 `/v1/arxiv/works`，见 [arXiv 说明](ARXIV.zh-CN.md)。查询不接收分页、cursor、分组、抽样或认证参数；输出为完整匹配集合，按稳定 ID 顺序排列，与网页显示排序独立。已发布文献索引时，`/works` 即使无文本也默认使用索引；显式 `search_scope=metadata` 及仅精确标识符条件保留导入覆盖，文本查询与 `/v1/works` 查询导出使用已发布索引。
 
 - 可选 `select`：逗号分隔的顶层原始字段，用于 JSONL；留空保存完整原记录。
 - 可选 `csv_fields`：列名数组。默认 `id,doi,title,publication_year,authors,abstract,abstract_status,source,is_oa,oa_status,oa_url,cited_by_count`。
