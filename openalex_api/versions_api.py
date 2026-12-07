@@ -45,7 +45,7 @@ def work(backend, value):
 
 def candidates(backend, value, release=None, cursor=None, per_page=25):
     import base64
-    from .config import generation_name
+    from .config import ROOT, generation_name
     key=canonical_id(value)
     if not key or not key.startswith('W'):raise ValueError('expected OpenAlex work ID')
     if not 1<=per_page<=100:raise ValueError('per_page must be 1..100')
@@ -59,6 +59,14 @@ def candidates(backend, value, release=None, cursor=None, per_page=25):
             if not after.startswith(key+':') or canonical_id(after.split(':')[1])!=after.split(':')[1]:raise ValueError()
         except (ValueError,KeyError,TypeError,IndexError) as error:
             raise ValueError('invalid version candidate cursor') from error
+    if release:
+        release=generation_name(release)
+        try:
+            retired=json.loads((ROOT/'var/versions-retired.json').read_text())['retired_releases']
+        except FileNotFoundError:
+            retired=[]
+        if release in retired:
+            raise HTTPException(410,'relationship release retired; restart candidate paging with the current release')
     m=pipeline.published(release) if release else current()
     if m.get('schema',1)==1:
         return dict(relationship_release=m['release'],work_id=key,processing_state='legacy_pilot_only',results=[],next_cursor=None)

@@ -289,3 +289,10 @@ ordered ID/digest rows. This preserves cryptographic content checks while avoidi
 transfer of complete candidate JSON. These receipts use a new algorithm label;
 historical receipts and signatures remain unchanged. Assessment rules, original
 records, text indexes and reference ownership are unchanged.
+
+Operators may retire historical relationship data by listing release names in
+`var/versions-retired.json` as `{"retired_releases":["old_release"]}`. Explicit
+candidate requests and valid candidate cursors for those releases return HTTP 410;
+restart paging without a historical release. Current groups and candidate queries
+continue normally. Keep original release manifests for lineage; this registry
+does not alter their signatures or publication evidence.

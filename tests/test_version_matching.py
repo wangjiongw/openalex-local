@@ -244,3 +244,29 @@ def test_native_fallback_reuses_client_and_closes_after_workers(tmp_path,monkeyp
         factory.assert_called_once_with(timeout=120)
         client.close.assert_called_once()
         assert (1<=client.rows.call_count<=2) if case=='failure' else client.rows.call_count==2
+
+
+def test_retired_candidate_release_and_cursor(tmp_path,monkeypatch):
+    import base64
+    from fastapi import HTTPException
+    from openalex_api import config
+    monkeypatch.setattr(config,'ROOT',tmp_path)
+    (tmp_path/'var').mkdir()
+    (tmp_path/'var/versions-retired.json').write_text(json.dumps(dict(retired_releases=['old'])))
+    published=Mock(return_value=dict(schema=1,release='current'))
+    monkeypatch.setattr(versions_reader,'published',published)
+    monkeypatch.setattr(versions_api,'current',lambda:dict(schema=1,release='current'))
+    b=Mock()
+    cursor=base64.urlsafe_b64encode(json.dumps(dict(work='W1',release='old',after='W1:W2')).encode()).decode()
+    for kwargs in [dict(release='old'),dict(cursor=cursor)]:
+        with pytest.raises(HTTPException) as error:versions_api.candidates(b,'W1',**kwargs)
+        assert error.value.status_code==410
+    published.assert_not_called();b.ch.assert_not_called()
+    for kwargs in [dict(cursor='broken'),dict(release='old',cursor='broken'),dict(release='../old'),dict(cursor=cursor,release='current')]:
+        with pytest.raises(ValueError):versions_api.candidates(b,'W1',**kwargs)
+    assert versions_api.candidates(b,'W1')['relationship_release']=='current'
+    assert versions_api.candidates(b,'W1',release='current')['relationship_release']=='current'
+    current_cursor=base64.urlsafe_b64encode(json.dumps(dict(work='W1',release='current',after='W1:W2')).encode()).decode()
+    assert versions_api.candidates(b,'W1',cursor=current_cursor)['relationship_release']=='current'
+    (tmp_path/'var/versions-retired.json').unlink()
+    assert versions_api.candidates(b,'W1',release='old')['relationship_release']=='current'
