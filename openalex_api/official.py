@@ -182,6 +182,7 @@ def entity_id(entity, value):
 
 
 PARAMS.add("search_scope")
+PARAMS.add("fold_versions")
 
 def field_name(entity, key):
     if key in ("is_oa", "oa_status") and entity != "works":
@@ -538,7 +539,25 @@ def execute(b, meta, entity, params):
         if entity in ("authors", "institutions"):
             from .catalogs import include_aliases
             include_aliases(body["query"])
-        result = search_listing(entity, body, params.get("select"), page, per_page, cursor, scores=True, search_scope=params.get("search_scope", "available"))
+        fold_versions = str(params.get("fold_versions", "")).lower() in ("true", "1")
+        if fold_versions and entity != "works":
+            raise ValueError("fold_versions applies only to works")
+        from .api import enrich_works, requested_virtual_fields, selected
+        want_virtual = entity == "works" and bool(requested_virtual_fields(params.get("select")))
+        inner_select = None if (fold_versions or want_virtual) else params.get("select")
+        result = search_listing(entity, body, inner_select, page, per_page, cursor, scores=True, search_scope=params.get("search_scope", "available"))
+        if fold_versions or want_virtual:
+            records = result["results"]
+            if fold_versions:
+                from . import version_metrics
+                records, collapsed = version_metrics.fold_work_results(b, result["meta"]["generation"], records)
+                result["meta"]["folded_versions"] = True
+                result["meta"]["collapsed_duplicates"] = collapsed
+            if want_virtual:
+                by_key = {canonical_id(r.get("id")): r for r in records if canonical_id(r.get("id"))}
+                enriched = enrich_works(b, by_key, params.get("select"))
+                records = [enriched.get(canonical_id(r.get("id")), r) for r in records]
+            result["results"] = [selected(r, params.get("select")) for r in records]
         result["group_by"] = []
         result["meta"].update(page=None if cursor else page, groups_count=None,
             db_response_time_ms=round((time.monotonic() - started) * 1000),
@@ -576,6 +595,12 @@ def execute(b, meta, entity, params):
         result["meta"]["db_response_time_ms"] = round((time.monotonic() - started) * 1000)
         return result
     where = where_sql(g, entity, filters)
+    if entity == "works" and filters:
+        from . import author_works_index
+        if author_works_index.is_ready(b, g):
+            extra_author_where = author_works_index.prefilter_sql(g, filters)
+            if extra_author_where:
+                where = f"({extra_author_where}) AND ({where})"
     for term in directory_terms:
         where += " AND " + directories.name_predicate(term)
     table = source_table(b, meta, entity)

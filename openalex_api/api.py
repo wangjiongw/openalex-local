@@ -163,7 +163,7 @@ def params_only(request, allowed):
         raise HTTPException(422, "duplicate query parameters are not supported")
 
 
-VIRTUAL_WORK_FIELDS = frozenset({"version_group_summary", "doi_conflict", "preprint_warning"})
+VIRTUAL_WORK_FIELDS = frozenset({"version_group_summary", "citation_counts_summary", "doi_conflict", "preprint_warning"})
 
 
 def requested_virtual_fields(select):
@@ -178,7 +178,13 @@ def enrich_works(b, docs, select):
         return docs
     from . import version_metrics
 
-    summary_map = version_metrics.summaries(b, list(docs)) if "version_group_summary" in want else {}
+    need_summary = "version_group_summary" in want or "citation_counts_summary" in want
+    summary_map = version_metrics.summaries(b, list(docs)) if need_summary else {}
+    cite_map = (
+        version_metrics.citation_counts_summaries(b, docs, summary_map=summary_map)
+        if "citation_counts_summary" in want
+        else {}
+    )
     out = {}
     for key, rec in docs.items():
         extra = {}
@@ -190,6 +196,8 @@ def enrich_works(b, docs, select):
                 extra["preprint_warning"] = diag["preprint_warning"]
         if "version_group_summary" in want:
             extra["version_group_summary"] = summary_map.get(key)
+        if "citation_counts_summary" in want:
+            extra["citation_counts_summary"] = cite_map.get(key)
         out[key] = dict(rec, **extra) if extra else rec
     return out
 
@@ -477,7 +485,23 @@ def capabilities(request: Request):
             "calibrated fuzzy match acceptance",
             "spelling correction",
         ],
-        "title_equal": "normalized complete name/title equality, safely accepts punctuation, up to 8191 characters",
+        "title_equal": "normalized complete name/title equality with automatic lexical prefilter, safely accepts punctuation, up to 8191 characters",
+        "batch_endpoints": {
+            "works": "POST /v1/works/batch (1..100 OpenAlex IDs or DOIs; select supports version_group_summary, citation_counts_summary, doi_conflict, preprint_warning)",
+            "authors": "POST /v1/authors/batch (1..100 OpenAlex Author IDs or ORCIDs; returns HTTP 200 with per-item status)",
+        },
+        "author_filters": {
+            "institution": "alias for current_institution (last_known_institutions ID) on /v1/authors",
+            "country": "mapped via published institutions catalog country_code on /v1/authors",
+            "affiliation_search": "resolves institution names/aliases via institutions catalog on /v1/authors",
+        },
+        "work_virtual_select_fields": sorted(VIRTUAL_WORK_FIELDS),
+        "version_folding": {
+            "routes": ["/v1/works", "/works"],
+            "parameter": "fold_versions=true (optional, default false; collapses duplicate members within page to preferred work)",
+            "group_citation_routes": ["/v1/works/{id}/citations?scope=group", "/v1/works/{id}/references?scope=group", "/v1/works/{id}/citation-counts?scope=group"],
+        },
+        "author_works_index_ready": bool(meta.get("generation") and __import__("openalex_api.author_works_index", fromlist=["is_ready"]).is_ready(None, meta["generation"])),
         "counts": "bounded counts default to exact up to 10000 then gte; count=exact requests exact computation",
         "source_records": "all original JSON fields are retained; select returns top-level fields, missing selected fields as null",
         "search_engine": (meta.get("_search_build") or {}).get("engine", config().get("search_engine", "opensearch")),
@@ -646,6 +670,24 @@ def listing(
             params["page"] = page
         return official.execute(backend(), generation(), entity, params)
     affil_ids = None
+    effective_filter = filter
+    if entity == "authors" and filter:
+        # OpenAlex authors store country_code on last_known_institutions rather than top-level country_code.
+        kept_parts = []
+        country_filters = []
+        for item in filter.split(","):
+            if item.startswith("country:") and not item.startswith("country:!") and item != "country:null":
+                country_filters.append(item)
+            else:
+                kept_parts.append(item)
+        if country_filters:
+            effective_filter = ",".join(kept_parts)
+            inst_body = query("institutions", search=affiliation_search or "", filters=",".join(country_filters))
+            from .catalogs import include_aliases
+            include_aliases(inst_body["query"])
+            inst_res = search_listing("institutions", inst_body, "id", 1, 100, None, "bounded", search_scope="available")
+            affil_ids = [canonical_id(r.get("id")) for r in inst_res.get("results") or [] if canonical_id(r.get("id"))]
+            affiliation_search = ""
     if affiliation_search:
         if entity != "authors":
             raise ValueError("affiliation_search applies only to authors")
@@ -654,7 +696,7 @@ def listing(
         include_aliases(inst_body["query"])
         inst_res = search_listing("institutions", inst_body, "id", 1, 100, None, "bounded", search_scope="available")
         affil_ids = [canonical_id(r.get("id")) for r in inst_res.get("results") or [] if canonical_id(r.get("id"))]
-    body = query(entity, search, search_field, filter, corpus, sort, group_by, author_search, affiliation_institution_ids=affil_ids)
+    body = query(entity, search, search_field, effective_filter, corpus, sort, group_by, author_search, affiliation_institution_ids=affil_ids)
     if title_equal is not None:
         body["query"] = title_equal_filter(body["query"], title_equal, has_search=bool(search))
     if entity in ("authors", "institutions"):
@@ -1186,6 +1228,7 @@ def citation_counts(
             group_members=members,
             group_cited_by_count=group_in,
             group_cited_by_groups=group_in_groups,
+            citing_dedup_reduction=(group_in - group_in_groups) if (group_in is not None and group_in_groups is not None) else None,
             group_unique_reference_edges=group_out,
             metrics_ready=bool(metrics),
         )

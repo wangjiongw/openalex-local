@@ -196,30 +196,73 @@ def summaries(backend, work_ids: list[str], manifest: dict | None = None) -> dic
     for wid, gid in wid_to_gid.items():
         if gid in metrics_map:
             m = metrics_map[gid]
+            gc = m.get("group_cited_by_count")
+            gg = m.get("group_cited_by_groups")
+            reduction = (int(gc) - int(gg)) if (gc is not None and gg is not None) else None
             out[wid] = {
                 "group_id": gid,
+                "state": "matched",
+                "relation_type": "version_group",
                 "relationship_release": manifest["release"],
+                "members": m.get("members") or [],
                 "preferred_openalex_id": m.get("preferred_openalex_id"),
                 "original_preferred_openalex_id": m.get("original_preferred_openalex_id"),
                 "versions_count": m.get("versions_count"),
-                "group_cited_by_count": m.get("group_cited_by_count"),
-                "group_cited_by_groups": m.get("group_cited_by_groups"),
+                "group_cited_by_count": gc,
+                "group_cited_by_groups": gg,
+                "citing_dedup_reduction": reduction,
                 "group_referenced_works_count": m.get("group_referenced_works_count"),
                 "automatic_display_allowed": m.get("automatic_display_allowed", True),
                 "metrics_ready": True,
             }
         elif gid in groups_map:
             g = groups_map[gid]
+            members = g.get("members") or []
             out[wid] = {
                 "group_id": gid,
+                "state": "matched",
+                "relation_type": "version_group",
                 "relationship_release": manifest["release"],
+                "members": members,
                 "preferred_openalex_id": g.get("preferred_openalex_id"),
                 "original_preferred_openalex_id": g.get("preferred_openalex_id"),
-                "versions_count": len(g.get("members") or []),
+                "versions_count": len(members),
                 "group_cited_by_count": None,
                 "group_cited_by_groups": None,
+                "citing_dedup_reduction": None,
                 "group_referenced_works_count": None,
                 "automatic_display_allowed": g.get("automatic_display_allowed", True),
+                "metrics_ready": False,
+            }
+    return out
+
+
+def citation_counts_summaries(backend, docs: dict[str, dict], summary_map: dict[str, dict] | None = None, manifest: dict | None = None) -> dict[str, dict]:
+    """Build compact citation_counts_summary dicts keyed by canonical work_id."""
+    if summary_map is None:
+        summary_map = summaries(backend, list(docs), manifest=manifest)
+    out = {}
+    for wid, rec in docs.items():
+        s = summary_map.get(wid)
+        rec_cites = rec.get("cited_by_count")
+        if s:
+            out[wid] = {
+                "cited_by_count": rec_cites,
+                "group_id": s.get("group_id"),
+                "group_cited_by_count": s.get("group_cited_by_count"),
+                "group_cited_by_groups": s.get("group_cited_by_groups"),
+                "citing_dedup_reduction": s.get("citing_dedup_reduction"),
+                "group_referenced_works_count": s.get("group_referenced_works_count"),
+                "metrics_ready": bool(s.get("metrics_ready")),
+            }
+        else:
+            out[wid] = {
+                "cited_by_count": rec_cites,
+                "group_id": None,
+                "group_cited_by_count": rec_cites,
+                "group_cited_by_groups": rec_cites,
+                "citing_dedup_reduction": 0,
+                "group_referenced_works_count": len(rec.get("referenced_works") or []),
                 "metrics_ready": False,
             }
     return out

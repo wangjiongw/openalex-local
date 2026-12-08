@@ -290,3 +290,55 @@ def test_build_group_metrics_deduplicates_citations_and_citing_groups(tmp_path, 
     assert payload["group_cited_by_groups"] == 2  # W100, vg_citer
     assert payload["raw_cited_by_count_sum"] == 4
     assert payload["group_referenced_works_count"] == 3  # W500, W501, W502
+
+
+def test_citation_counts_summary_and_citing_dedup_reduction(monkeypatch):
+    monkeypatch.setattr(
+        version_metrics,
+        "summaries",
+        lambda b, ids, manifest=None: {
+            "W10": {
+                "group_id": "vg_1",
+                "state": "matched",
+                "relation_type": "version_group",
+                "members": ["W10", "W20"],
+                "preferred_openalex_id": "W20",
+                "versions_count": 2,
+                "group_cited_by_count": 4326,
+                "group_cited_by_groups": 4209,
+                "citing_dedup_reduction": 117,
+                "group_referenced_works_count": 50,
+                "metrics_ready": True,
+            }
+        },
+    )
+    docs = {
+        "W10": {"id": "https://openalex.org/W10", "cited_by_count": 4224, "referenced_works": ["W1"]},
+        "W99": {"id": "https://openalex.org/W99", "cited_by_count": 12, "referenced_works": ["W1", "W2"]},
+    }
+    res = version_metrics.citation_counts_summaries(Mock(), docs)
+    assert res["W10"]["group_cited_by_count"] == 4326
+    assert res["W10"]["group_cited_by_groups"] == 4209
+    assert res["W10"]["citing_dedup_reduction"] == 117
+    assert res["W10"]["metrics_ready"] is True
+    assert res["W99"]["group_id"] is None
+    assert res["W99"]["group_cited_by_groups"] == 12
+    assert res["W99"]["citing_dedup_reduction"] == 0
+
+
+def test_author_works_index_prefilter_sql():
+    from openalex_api import author_works_index
+
+    sql = author_works_index.prefilter_sql(
+        "full_20260908",
+        [
+            ("authorships.author.id", "https://openalex.org/A5100636286|A5028486493"),
+            ("authorships.author.orcid", "https://orcid.org/0000-0001-2345-6789"),
+            ("publication_year", "2020..2026"),
+        ],
+    )
+    assert "oa_full_20260908.author_works_index" in sql
+    assert "author_id IN ('A5100636286','A5028486493')" in sql
+    assert "orcid IN ('0000-0001-2345-6789')" in sql
+    assert author_works_index.prefilter_sql("full_20260908", [("authorships.author.id", "!A1")]) is None
+
