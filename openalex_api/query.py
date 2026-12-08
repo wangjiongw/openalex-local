@@ -166,9 +166,12 @@ def query(
     sort=None,
     group_by=None,
     author_search="",
+    affiliation_institution_ids=None,
 ):
     if author_search and (entity != "works" or search_field == "author"):
         raise ValueError("author_search requires works and a separate title/abstract search field")
+    if affiliation_institution_ids is not None and entity != "authors":
+        raise ValueError("affiliation_search applies only to authors")
     outer = []
     nested = []
     if corpus not in ["all", "core", "xpac"]:
@@ -184,6 +187,8 @@ def query(
             key, value = item.split(":", 1)
             if key not in FIELDS:
                 raise ValueError("unsupported filter: " + key)
+            if entity == "authors" and key == "institution":
+                key = "current_institution"
             if entity != "works" and key in WORK_ONLY:
                 raise ValueError("filter applies only to works: " + key)
             if entity == "works" and key == "current_institution":
@@ -270,6 +275,14 @@ def query(
     if author_search:
         from .official_text import text_query
         nested.append(text_query(author_search, ("authorships.author_name",), exact=True))
+    if affiliation_institution_ids is not None:
+        ids = [canonical_id(v) for v in affiliation_institution_ids if canonical_id(v)]
+        if ids:
+            outer.append(
+                {"bool": {"should": [{"term": {"institution_id": iid}} for iid in ids], "minimum_should_match": 1}}
+            )
+        else:
+            outer.append({"term": {"institution_id": "__no_matching_institution__"}})
     if nested:
         outer.append(
             {"nested": {"path": "authorships", "query": {"bool": {"must": nested}}}}

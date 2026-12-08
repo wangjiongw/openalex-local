@@ -163,6 +163,65 @@ def params_only(request, allowed):
         raise HTTPException(422, "duplicate query parameters are not supported")
 
 
+VIRTUAL_WORK_FIELDS = frozenset({"version_group_summary", "doi_conflict", "preprint_warning"})
+
+
+def requested_virtual_fields(select):
+    if not select:
+        return set()
+    return {name for name in select.split(",") if name in VIRTUAL_WORK_FIELDS}
+
+
+def enrich_works(b, docs, select):
+    want = requested_virtual_fields(select)
+    if not want or not docs:
+        return docs
+    from . import version_metrics
+
+    summary_map = version_metrics.summaries(b, list(docs)) if "version_group_summary" in want else {}
+    out = {}
+    for key, rec in docs.items():
+        extra = {}
+        if "doi_conflict" in want or "preprint_warning" in want:
+            diag = version_metrics.work_diagnostics(rec)
+            if "doi_conflict" in want:
+                extra["doi_conflict"] = diag["doi_conflict"]
+            if "preprint_warning" in want:
+                extra["preprint_warning"] = diag["preprint_warning"]
+        if "version_group_summary" in want:
+            extra["version_group_summary"] = summary_map.get(key)
+        out[key] = dict(rec, **extra) if extra else rec
+    return out
+
+
+def title_equal_filter(base_query, title_equal, has_search=False):
+    import re
+
+    exact = normalize_title(title_equal)
+    must = [base_query]
+    if not has_search and exact:
+        tokens = re.findall(r"[0-9a-zA-Z]{2,}|[\u4e00-\u9fff]+", exact)
+        if not tokens:
+            tokens = re.findall(r"[0-9a-zA-Z\u4e00-\u9fff]+", exact)
+        if tokens:
+            must.append(
+                {
+                    "multi_match": {
+                        "query": " ".join(tokens[:24]),
+                        "fields": ["name"],
+                        "type": "best_fields",
+                        "operator": "and",
+                    }
+                }
+            )
+    return {
+        "bool": {
+            "must": must,
+            "filter": [{"term": {"name_exact": exact}}],
+        }
+    }
+
+
 def selected(record, fields):
     if not fields:
         return record
@@ -548,6 +607,8 @@ def listing(
     count: Literal["exact", "bounded"] = "bounded",
     title_equal: str | None = Query(None, max_length=8191),
     author_search: str = Query("", max_length=500),
+    affiliation_search: str = Query("", max_length=500),
+    fold_versions: bool = False,
 ):
     params_only(
         request,
@@ -566,12 +627,16 @@ def listing(
             "count",
             "title_equal",
             "author_search",
+            "affiliation_search",
+            "fold_versions",
         ],
     )
     entity_ok(entity)
+    if fold_versions and entity != "works":
+        raise ValueError("fold_versions applies only to works")
     from .directories import ENTITIES as SMALL_DIRECTORIES
     if entity in SMALL_DIRECTORIES:
-        if search_field not in ("all", "title") or search_scope != "available" or corpus != "all" or author_search or title_equal is not None:
+        if search_field not in ("all", "title") or search_scope != "available" or corpus != "all" or author_search or affiliation_search or title_equal is not None:
             raise ValueError("small directories support name search and source metadata filters")
         params = dict(search=search, filter=filter, per_page=per_page)
         for name, value in (("select", select), ("sort", sort), ("group_by", group_by), ("cursor", cursor)):
@@ -580,18 +645,38 @@ def listing(
         if cursor is None:
             params["page"] = page
         return official.execute(backend(), generation(), entity, params)
-    body = query(entity, search, search_field, filter, corpus, sort, group_by, author_search)
+    affil_ids = None
+    if affiliation_search:
+        if entity != "authors":
+            raise ValueError("affiliation_search applies only to authors")
+        inst_body = query("institutions", search=affiliation_search)
+        from .catalogs import include_aliases
+        include_aliases(inst_body["query"])
+        inst_res = search_listing("institutions", inst_body, "id", 1, 100, None, "bounded", search_scope="available")
+        affil_ids = [canonical_id(r.get("id")) for r in inst_res.get("results") or [] if canonical_id(r.get("id"))]
+    body = query(entity, search, search_field, filter, corpus, sort, group_by, author_search, affiliation_institution_ids=affil_ids)
     if title_equal is not None:
-        body["query"] = {
-            "bool": {
-                "must": [body["query"]],
-                "filter": [{"term": {"name_exact": normalize_title(title_equal)}}],
-            }
-        }
+        body["query"] = title_equal_filter(body["query"], title_equal, has_search=bool(search))
     if entity in ("authors", "institutions"):
         from .catalogs import include_aliases
         include_aliases(body["query"])
-    return search_listing(entity, body, select, page, per_page, cursor, count, search_scope=search_scope)
+    want_virtual = entity == "works" and bool(requested_virtual_fields(select))
+    if not fold_versions and not want_virtual:
+        return search_listing(entity, body, select, page, per_page, cursor, count, search_scope=search_scope)
+    result = search_listing(entity, body, None, page, per_page, cursor, count, search_scope=search_scope)
+    b = backend()
+    records = result["results"]
+    if fold_versions:
+        from . import version_metrics
+        records, collapsed = version_metrics.fold_work_results(b, result["meta"]["generation"], records)
+        result["meta"]["folded_versions"] = True
+        result["meta"]["collapsed_duplicates"] = collapsed
+    if want_virtual:
+        by_key = {canonical_id(r.get("id")): r for r in records if canonical_id(r.get("id"))}
+        enriched = enrich_works(b, by_key, select)
+        records = [enriched.get(canonical_id(r.get("id")), r) for r in records]
+    result["results"] = [selected(r, select) for r in records]
+    return result
 
 
 def search_listing(entity, body, select, page, per_page, cursor, count="exact", scores=False, search_scope="available"):
@@ -789,7 +874,10 @@ def resolve(g, e, value, scheme=None):
 def lookup_response(meta, e, keys, select=None):
     if not keys:
         raise HTTPException(404, "identifier not present in this local generation")
-    details = backend().details(meta["generation"], e, keys)
+    b = backend()
+    details = b.details(meta["generation"], e, keys)
+    if e == "works":
+        details = enrich_works(b, details, select)
     if len(keys) > 1:
         return JSONResponse(
             {
@@ -829,6 +917,52 @@ def batch(body: Batch, request: Request, select: str | None = None):
     docs = b.details(
         g, "works", sorted({key for keys in resolved for key in keys})
     )
+    docs = enrich_works(b, docs, select)
+    for identifier, keys in zip(body.identifiers, resolved):
+        records = [selected(docs[key], select) for key in keys if key in docs]
+        out.append(
+            {
+                "input": identifier,
+                "status": "not_found"
+                if not records
+                else "ambiguous"
+                if len(records) > 1
+                else "found",
+                "results": records,
+            }
+        )
+    return {"generation": g, "results": out}
+
+
+def _normalize_orcid(value):
+    import re
+
+    cleaned = value.strip().rstrip("/")
+    tail = cleaned.split("/")[-1]
+    if re.fullmatch(r"[0-9]{4}-[0-9]{4}-[0-9]{4}-[0-9]{3}[0-9Xx]", tail):
+        return tail.lower()
+    return None
+
+
+@app.post("/v1/authors/batch")
+def authors_batch(body: Batch, request: Request, select: str | None = None):
+    params_only(request, ["select"])
+    meta = generation()
+    g = meta["generation"]
+    for identifier in body.identifiers:
+        if len(identifier) > 2048:
+            raise ValueError("identifier too long")
+    b = backend()
+    orcids = [_normalize_orcid(identifier) for identifier in body.identifiers]
+    mapping = b.resolve_many(g, "authors", "orcid", [v for v in orcids if v]) if any(orcids) else {}
+    resolved = [
+        mapping.get(value, []) if value else [canonical_id(identifier)]
+        for identifier, value in zip(body.identifiers, orcids)
+    ]
+    docs = b.details(
+        g, "authors", sorted({key for keys in resolved for key in keys if key})
+    )
+    out = []
     for identifier, keys in zip(body.identifiers, resolved):
         records = [selected(docs[key], select) for key in keys if key in docs]
         out.append(
@@ -853,13 +987,13 @@ def canonical_work(work_id):
     return numeric_id(work_id)
 
 
-def edge_list(work_id, direction, request, per_page, cursor, select):
-    params_only(request, ["per_page", "cursor", "select"])
+def edge_list(work_id, direction, request, per_page, cursor, select, scope="record"):
+    params_only(request, ["per_page", "cursor", "select", "scope"])
     n = canonical_work(work_id)
     c = config()
     b = backend()
     fp = fingerprint(
-        dict(work_id=work_id, direction=direction, per_page=per_page, select=select)
+        dict(work_id=work_id, direction=direction, per_page=per_page, select=select, scope=scope)
     )
     last = 0
     expires = time.time() + c["cursor_ttl"]
@@ -877,29 +1011,47 @@ def edge_list(work_id, direction, request, per_page, cursor, select):
         raise HTTPException(404, "work not present in local generation")
     fixed, other = ("citing", "cited") if direction == "out" else ("cited", "citing")
     table = "references_" + direction
-    rows = b.ch(
-        f"SELECT {other} target FROM {database(g)}.{table} FINAL WHERE {fixed}={n} AND {other}>{last} ORDER BY {other} LIMIT {per_page + 1} FORMAT JSONEachRow"
-    )
+    group_id_val = None
+    members = [work_id]
+    if scope == "group":
+        from . import version_metrics
+
+        group_id_val, members, _ = version_metrics.group_members(b, work_id)
+        member_nums = sorted({numeric_id(m) for m in members if m.startswith("W") and m[1:].isdigit()}) or [n]
+        num_csv = ",".join(str(x) for x in member_nums)
+        rows = b.ch(
+            f"SELECT DISTINCT {other} target FROM {database(g)}.{table} FINAL WHERE {fixed} IN ({num_csv}) AND {other}>{last} ORDER BY {other} LIMIT {per_page + 1} FORMAT JSONEachRow"
+        )
+    else:
+        rows = b.ch(
+            f"SELECT {other} target FROM {database(g)}.{table} FINAL WHERE {fixed}={n} AND {other}>{last} ORDER BY {other} LIMIT {per_page + 1} FORMAT JSONEachRow"
+        )
     more = len(rows) > per_page
     rows = rows[:per_page]
     keys = ["W" + str(r["target"]) for r in rows]
     details = b.details(g, "works", keys)
+    details = enrich_works(b, details, select)
+    meta_out = {
+        "generation": g,
+        "complete": meta.get("complete", False),
+        "scope": scope,
+        "next_cursor": encode_cursor(
+            dict(
+                generation=g,
+                query=fp,
+                after=int(rows[-1]["target"]),
+                expires=expires,
+            ),
+            c["cursor_secret"],
+        )
+        if more
+        else None,
+    }
+    if scope == "group":
+        meta_out["group_id"] = group_id_val
+        meta_out["group_members"] = members
     return {
-        "meta": {
-            "generation": g,
-            "complete": meta.get("complete", False),
-            "next_cursor": encode_cursor(
-                dict(
-                    generation=g,
-                    query=fp,
-                    after=int(rows[-1]["target"]),
-                    expires=expires,
-                ),
-                c["cursor_secret"],
-            )
-            if more
-            else None,
-        },
+        "meta": meta_out,
         "results": [
             {
                 "id": "https://openalex.org/" + key,
@@ -918,8 +1070,9 @@ def references(
     per_page: int = Query(25, ge=1, le=100),
     cursor: str | None = None,
     select: str | None = None,
+    scope: Literal["record", "group"] = "record",
 ):
-    return edge_list(work_id, "out", request, per_page, cursor, select)
+    return edge_list(work_id, "out", request, per_page, cursor, select, scope=scope)
 
 
 @app.get("/v1/works/{work_id}/citations")
@@ -929,8 +1082,9 @@ def citations(
     per_page: int = Query(25, ge=1, le=100),
     cursor: str | None = None,
     select: str | None = None,
+    scope: Literal["record", "group"] = "record",
 ):
-    return edge_list(work_id, "in", request, per_page, cursor, select)
+    return edge_list(work_id, "in", request, per_page, cursor, select, scope=scope)
 
 
 @app.get("/v1/works/{work_id}/related-works")
@@ -964,8 +1118,12 @@ def related_works(work_id: str, request: Request, select: str | None = None):
 
 
 @app.get("/v1/works/{work_id}/citation-counts")
-def citation_counts(work_id: str, request: Request):
-    params_only(request, [])
+def citation_counts(
+    work_id: str,
+    request: Request,
+    scope: Literal["record", "group"] = "record",
+):
+    params_only(request, ["scope"])
     n = canonical_work(work_id)
     meta = generation()
     g = meta["generation"]
@@ -990,7 +1148,7 @@ def citation_counts(work_id: str, request: Request):
             f"SELECT count() n FROM {db}.entities FINAL WHERE entity='works' AND id IN (SELECT concat('W',toString(cited)) FROM {db}.references_out FINAL WHERE citing={n}) FORMAT JSONEachRow"
         )[0]["n"]
     )
-    return {
+    out = {
         "generation": g,
         "complete": meta.get("complete", False),
         "cited_by_count": r.get("cited_by_count"),
@@ -1000,6 +1158,38 @@ def citation_counts(work_id: str, request: Request):
         "unique_reference_edges": outgoing,
         "resolved_reference_targets": resolved,
     }
+    if scope == "group":
+        from . import version_metrics
+
+        gid, members, metrics = version_metrics.group_members(b, work_id)
+        member_nums = sorted({numeric_id(m) for m in members if m.startswith("W") and m[1:].isdigit()}) or [n]
+        num_csv = ",".join(str(x) for x in member_nums)
+        if metrics:
+            group_in = int(metrics.get("group_cited_by_count", incoming))
+            group_in_groups = int(metrics.get("group_cited_by_groups", group_in))
+            group_out = int(metrics.get("group_referenced_works_count", outgoing))
+        else:
+            group_in = int(
+                b.ch(
+                    f"SELECT uniqExact(citing) n FROM {db}.references_in FINAL WHERE cited IN ({num_csv}) FORMAT JSONEachRow"
+                )[0]["n"]
+            )
+            group_in_groups = None
+            group_out = int(
+                b.ch(
+                    f"SELECT uniqExact(cited) n FROM {db}.references_out FINAL WHERE citing IN ({num_csv}) FORMAT JSONEachRow"
+                )[0]["n"]
+            )
+        out.update(
+            scope="group",
+            group_id=gid,
+            group_members=members,
+            group_cited_by_count=group_in,
+            group_cited_by_groups=group_in_groups,
+            group_unique_reference_edges=group_out,
+            metrics_ready=bool(metrics),
+        )
+    return out
 
 
 class Reference(BaseModel):

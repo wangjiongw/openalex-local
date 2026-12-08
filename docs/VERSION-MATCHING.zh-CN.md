@@ -226,3 +226,21 @@ workspace 配置 `version_memory_gib` 控制进程树 RSS 保护上限，默认 
 的候选请求和有效候选游标返回 HTTP 410；请不指定历史版本重新分页。当前版本的
 分组和候选查询正常工作。保留原始版本清单作为来源记录；退役登记不修改其签名
 或发布证据。
+
+## 可选衍生版本组指标与检索折叠（v0.7.0）
+
+`openalex_api.version_metrics` 在已发布的关系版本之上构建独立的 ClickHouse 衍生表
+`{versions_db}.group_metrics`，不修改原始 OpenAlex 记录，也不触碰 schema-1/schema-2
+签名锁定的匹配模块：
+
+- **精确去重引用数**：`group_cited_by_count` 基于 `references_in` 反向边按组计算
+  `COUNT(DISTINCT citing)`（绝不简单相加各成员 `cited_by_count`）；`group_cited_by_groups`
+  进一步对同属一个版本组的施引文献去重。
+- **参考文献并集与组级引文路由**：`group_referenced_works_count` 统计组内去重后的
+  参考文献数；`/v1/works/{id}/citations`、`/references`、`/citation-counts` 支持可选参数
+  `scope=group`（默认 `record` 保持向后兼容）。
+- **代表版本选优修正**：`choose_preferred` 优先选择无 `doi_conflict`、无 `preprint_warning`
+  的正式期刊发表版，同时保留 `original_preferred_openalex_id` 以便审计。
+- **批量投影与可选折叠**：`/v1/works/batch` 与 `/v1/works/{id}` 的 `select` 支持
+  `version_group_summary`、`doi_conflict`、`preprint_warning`；`/v1/works` 支持可选
+  `fold_versions=true`（默认 `false`），在返回页内将同组多版本折叠为代表版本。

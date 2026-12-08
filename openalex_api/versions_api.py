@@ -16,6 +16,7 @@ def current():
 
 
 def group(backend, value, manifest=None):
+    from . import version_metrics
     value=group_id(value)
     m=manifest or current()
     rows=backend.ch(f'SELECT payload FROM {pipeline.table(m)}.groups FINAL WHERE id={sql_string(value)} FORMAT JSONEachRow')
@@ -23,9 +24,16 @@ def group(backend, value, manifest=None):
     result=json.loads(rows[0]['payload'])
     found=backend.details(m['generation'],'works',result['members'])
     if set(found)!=set(result['members']):raise HTTPException(503,'version group target unavailable')
-    return dict(relationship_release=m['release'],generation=m['generation'],**result,
-                records=[dict(openalex_id=k,record=found[k]) for k in result['members']],
-                bibliography='references, OA, authors and citation counts belong to each selected record; never summed or transferred')
+    metrics=version_metrics.group_metrics_for(backend,[value],m).get(value)
+    out=dict(relationship_release=m['release'],generation=m['generation'],**result,
+             records=[dict(openalex_id=k,record=found[k]) for k in result['members']],
+             bibliography='references, OA, authors and citation counts belong to each selected record; deduplicated group_metrics are derived separately when materialized')
+    if metrics:
+        out['metrics']=metrics
+        if metrics.get('preferred_openalex_id'):
+            out['original_preferred_openalex_id']=out.get('preferred_openalex_id')
+            out['preferred_openalex_id']=metrics['preferred_openalex_id']
+    return out
 
 
 def work(backend, value):

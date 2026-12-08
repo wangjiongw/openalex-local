@@ -296,3 +296,23 @@ candidate requests and valid candidate cursors for those releases return HTTP 41
 restart paging without a historical release. Current groups and candidate queries
 continue normally. Keep original release manifests for lineage; this registry
 does not alter their signatures or publication evidence.
+
+## Optional derived group metrics and folding (v0.7.0)
+
+`openalex_api.version_metrics` builds an optional, signature-independent ClickHouse
+table `{versions_db}.group_metrics` on top of a published relationship release without
+modifying original OpenAlex records or schema-1/schema-2 matching modules:
+
+- **Deduplicated group citations**: `group_cited_by_count` computes `COUNT(DISTINCT citing)`
+  across all members in `references_in` (never summing member `cited_by_count`), and
+  `group_cited_by_groups` further collapses citing works sharing a version group.
+- **Deduplicated reference union**: `group_referenced_works_count` counts unique outgoing
+  references across group members; `/v1/works/{id}/citations`, `/references`, and
+  `/citation-counts` accept `scope=group` (default `record`).
+- **Refined canonical preference**: `choose_preferred` prioritizes clean published journal
+  records without `doi_conflict` or `preprint_warning` over mislabeled preprints while
+  retaining `original_preferred_openalex_id` for auditability.
+- **Batch projection & optional folding**: `/v1/works/batch` and `/v1/works/{id}` support
+  `version_group_summary`, `doi_conflict`, and `preprint_warning` in `select`; `/v1/works`
+  supports optional `fold_versions=true` (default `false`) to collapse duplicate group
+  members on a page into their preferred record.

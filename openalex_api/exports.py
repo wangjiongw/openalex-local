@@ -117,8 +117,8 @@ def prepare(payload, meta):
             raise ValueError('local export query exceeds supported bounds')
         body = query('works', params.get('search', ''), params.get('search_field', 'all'), params.get('filter', ''), params.get('corpus', 'all'), params.get('sort'), None, params.get('author_search', ''))
         if 'title_equal' in params:
-            from .model import normalize_title
-            body['query'] = {'bool': {'must': [body['query']], 'filter': [{'term': {'name_exact': normalize_title(params['title_equal'])}}]}}
+            from .api import title_equal_filter
+            body['query'] = title_equal_filter(body['query'], params['title_equal'], has_search=bool(params.get('search')))
         engine = 'manticore'
     else:
         if set(params) - official.PARAMS - set(official_text.SCOPES) - {'search_scope'}:
