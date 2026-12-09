@@ -594,13 +594,42 @@ def execute(b, meta, entity, params):
             bucket["groups"] = child["group_by"]
         result["meta"]["db_response_time_ms"] = round((time.monotonic() - started) * 1000)
         return result
+    if entity == "works" and filters and not directory_terms:
+        from . import author_works_index
+        if author_works_index.is_ready(b, g) and author_works_index.can_fast_execute(filters, params.get("sort"), group, sample, cursor):
+            total, page_ids = author_works_index.fast_page(b, g, filters, params.get("sort"), page, per_page)
+            docs = b.details(g, "works", page_ids) if page_ids else {}
+            from .api import enrich_works, selected
+            docs = enrich_works(b, docs, params.get("select"))
+            records = [selected(docs[k], params.get("select")) for k in page_ids if k in docs]
+            return {
+                "meta": {
+                    "count": total,
+                    "db_response_time_ms": round((time.monotonic() - started) * 1000),
+                    "page": page,
+                    "per_page": per_page,
+                    "groups_count": None,
+                    "generation": g,
+                    "search_scope": "metadata",
+                    "query_backend": "author_works_index",
+                },
+                "results": records,
+                "group_by": [],
+            }
     where = where_sql(g, entity, filters)
     if entity == "works" and filters:
         from . import author_works_index
         if author_works_index.is_ready(b, g):
-            extra_author_where = author_works_index.prefilter_sql(g, filters)
-            if extra_author_where:
-                where = f"({extra_author_where}) AND ({where})"
+            wids = author_works_index.resolve_work_ids(b, g, filters, limit=50001)
+            if wids is not None:
+                if not wids:
+                    where = "0"
+                elif len(wids) <= 50000:
+                    where = f"id IN {sql_list(wids)} AND ({where})"
+                else:
+                    extra_author_where = author_works_index.prefilter_sql(g, filters)
+                    if extra_author_where:
+                        where = f"({extra_author_where}) AND ({where})"
     for term in directory_terms:
         where += " AND " + directories.name_predicate(term)
     table = source_table(b, meta, entity)

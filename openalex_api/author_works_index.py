@@ -64,6 +64,17 @@ def _normalize_orcid(value: str) -> str:
 def prefilter_sql(g: str, filters: list[tuple[str, str]]) -> str | None:
     """Build a fast `id IN (SELECT work_id FROM ...)` SQL prefilter for positive author/ORCID filters."""
     db = database(g)
+    clauses = _author_clauses(filters)
+    if not clauses:
+        return None
+    subqueries = [
+        f"id IN (SELECT work_id FROM {db}.author_works_index WHERE {c})"
+        for c in clauses
+    ]
+    return " AND ".join(subqueries)
+
+
+def _author_clauses(filters: list[tuple[str, str]]) -> list[str]:
     clauses = []
     for key, raw_value in filters:
         if not raw_value or raw_value.startswith("!") or raw_value in ("null", "!null"):
@@ -76,13 +87,75 @@ def prefilter_sql(g: str, filters: list[tuple[str, str]]) -> str | None:
             orcids = [_normalize_orcid(v) for v in raw_value.split("|") if v.strip()]
             if orcids:
                 clauses.append(f"orcid IN {sql_list(orcids)}")
+    return clauses
+
+
+def resolve_work_ids(backend, g: str, filters: list[tuple[str, str]], limit: int = 50001) -> list[str] | None:
+    """Resolve matching work_ids from author_works_index for positive author/ORCID filters."""
+    clauses = _author_clauses(filters)
     if not clauses:
         return None
-    subqueries = [
-        f"id IN (SELECT work_id FROM {db}.author_works_index WHERE {c})"
-        for c in clauses
-    ]
-    return " AND ".join(subqueries)
+    db = database(g)
+    if len(clauses) == 1:
+        rows = backend.ch(
+            f"SELECT DISTINCT work_id FROM {db}.author_works_index WHERE {clauses[0]} LIMIT {int(limit)} FORMAT JSONEachRow"
+        )
+        return [r["work_id"] for r in rows]
+    sets = []
+    for c in clauses:
+        rows = backend.ch(
+            f"SELECT DISTINCT work_id FROM {db}.author_works_index WHERE {c} LIMIT {int(limit)} FORMAT JSONEachRow"
+        )
+        sets.append({r["work_id"] for r in rows})
+    return sorted(set.intersection(*sets)) if sets else []
+
+
+def can_fast_execute(filters: list[tuple[str, str]], sort: str | None, group, sample, cursor) -> bool:
+    """Return True when author_works_index alone can satisfy filtering, counting, and sorting."""
+    if group or sample or cursor:
+        return False
+    if not _author_clauses(filters):
+        return False
+    allowed_keys = {"authorships.author.id", "authorships.author.orcid"}
+    for key, raw_value in filters:
+        if key not in allowed_keys or not raw_value or raw_value.startswith("!") or raw_value in ("null", "!null"):
+            return False
+    if sort and sort not in ("id:asc", "id:desc", "cited_by_count:desc", "cited_by_count:asc", "publication_year:desc", "publication_year:asc"):
+        return False
+    return True
+
+
+def fast_page(backend, g: str, filters: list[tuple[str, str]], sort: str | None, page: int, per_page: int) -> tuple[int, list[str]]:
+    """Return (total_count, page_work_ids) directly from author_works_index in milliseconds."""
+    clauses = _author_clauses(filters)
+    db = database(g)
+    where = clauses[0] if len(clauses) == 1 else " AND ".join(
+        f"work_id IN (SELECT work_id FROM {db}.author_works_index WHERE {c})" for c in clauses
+    )
+    order_map = {
+        None: "work_id ASC",
+        "id:asc": "work_id ASC",
+        "id:desc": "work_id DESC",
+        "cited_by_count:desc": "cites DESC, work_id ASC",
+        "cited_by_count:asc": "cites ASC, work_id ASC",
+        "publication_year:desc": "pub_year DESC, work_id ASC",
+        "publication_year:asc": "pub_year ASC, work_id ASC",
+    }
+    order_sql = order_map[sort]
+    offset = max(0, (int(page) - 1) * int(per_page))
+    total = int(
+        backend.ch(
+            f"SELECT uniqExact(work_id) n FROM {db}.author_works_index WHERE {where} FORMAT JSONEachRow"
+        )[0]["n"]
+    )
+    if total == 0:
+        return 0, []
+    rows = backend.ch(
+        f"SELECT work_id, max(cited_by_count) cites, max(publication_year) pub_year "
+        f"FROM {db}.author_works_index WHERE {where} "
+        f"GROUP BY work_id ORDER BY {order_sql} LIMIT {int(per_page)} OFFSET {offset} FORMAT JSONEachRow"
+    )
+    return total, [r["work_id"] for r in rows]
 
 
 def build(backend, g: str | None = None, chunk_size: int = 250000, max_chunks: int | None = None) -> dict:
