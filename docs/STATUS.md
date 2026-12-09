@@ -1,22 +1,23 @@
 # Current project status
 
-## v0.6.0 maintenance baseline
+## v0.8.0 maintenance baseline
 
-Published indexes are the default work-list scope. Explicit `search_scope=metadata`
-retains full imported predicates; exact identifier lookups retain imported coverage.
-Query exports use the same decision. See [coverage and migration](API-COVERAGE.md)
-and the [release notes](releases/v0.6.0.md).
-
-Bounded SQL processing and rc10 read compatibility are delivered. Existing indexes
-and qualified relationships are reused; software deployment and data publication
-remain separate. Earlier milestone sections below describe delivery history.
+v0.8.0 builds on v0.6.0/v0.7.0 with full-corpus `author_works_index` for fast
+`search_scope=metadata` author queries, unified citing-group deduplicated citations
+(`work_dedup_citations`), derived version-group metrics (`group_metrics`, `work_group_rank`),
+optional `fold_versions=true` and `sort=group_cited_by_groups:desc` on `/works` and
+`/v1/works`, `POST /v1/authors/batch`, author `institution`/`country`/`affiliation_search`
+filters, standalone `title_equal` lexical prefiltering, and local `doi_conflict` /
+`preprint_warning` diagnostics. See [CHANGELOG](../CHANGELOG.md) and the
+[v0.8.0 release notes](releases/v0.8.0.md).
 
 [中文](STATUS.zh-CN.md) · [Documentation](INDEX.md)
 
-**Stable baseline: v0.6.0.** The project is in maintenance for its supported local
-retrieval workflow. Use the service's `/status`, `/capabilities` and footer version
-to identify an actual installation; a source release does not upgrade deployments
-or publish a dataset. Existing compatible indexes are reused.
+**Stable baseline: v0.8.0.** Existing metadata, Manticore indexes, and relationship
+releases are reused without rebuild; software deployment and data publication remain
+separate. Earlier milestone sections below describe delivery history.
+
+## v0.6.0 baseline history
 
 v0.6.0 includes the rc10 candidate’s disk-backed automatic version assessment with durable
 page recovery and a configurable memory guard. Decision rules are unchanged.

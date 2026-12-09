@@ -27,9 +27,9 @@ Earth entities, wider scopes and later content downloads, separately from releas
 
 ## Releases and development tools
 
-- Current stable release: [v0.6.0](releases/v0.6.0.md). Previous stable: [v0.5.0](releases/v0.5.0.md).
+- Current stable release: [v0.8.0](releases/v0.8.0.md). Previous stable: [v0.7.0](releases/v0.7.0.md), [v0.6.0](releases/v0.6.0.md).
 - [Current project status](STATUS.md): delivered workflow, known limits and maintenance boundary.
-- Release history: [v0.3.0-rc.1](releases/v0.3.0-rc.1.md), [v0.2.0-rc.1](releases/v0.2.0-rc.1.md).
+- Full version comparison & history: [CHANGELOG](../CHANGELOG.md); earlier notes: [v0.5.0](releases/v0.5.0.md), [v0.4.0](releases/v0.4.0.md), [v0.3.0](releases/v0.3.0.md).
 - Human-facing documents have English/Chinese counterparts with language links.
   Code, commands, API field names and identifiers use the same spelling in both.
 - [AGENTS.md](../AGENTS.md) and [agent implementation references](agents/CODE-MAP.md)

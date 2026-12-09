@@ -1,19 +1,20 @@
 # 项目当前状态
 
-## v0.6.0 维护基线
+## v0.8.0 维护基线
 
-文献列表默认使用已发布索引；显式 `search_scope=metadata` 保留全量元数据条件，
-精确标识符查询仍覆盖已导入记录。查询导出采用相同判定。见[覆盖与迁移说明](API-COVERAGE.zh-CN.md)
-和[发布说明](releases/v0.6.0.zh-CN.md)。
-
-有界 SQL 处理和 rc10 读取兼容已经实现，复用现有索引及已验收关联数据；
-软件部署与数据发布仍是独立操作。下文早期里程碑保留为交付历史。
+v0.8.0 在 v0.6.0/v0.7.0 基础上补齐了全库 `author_works_index`（`search_scope=metadata`
+跨学科作者毫秒级查询）、全地学统一施引去重引用（`work_dedup_citations`）、衍生版本组指标
+（`group_metrics` / `work_group_rank`）、`/works` 与 `/v1/works` 的可选 `fold_versions=true`
+及按组被引排序（`search_folding=true`）、`POST /v1/authors/batch`、作者 `institution`/`country`/`affiliation_search`
+过滤、独立 `title_equal` 词法预过滤以及 `doi_conflict`/`preprint_warning` 本地诊断。
+详见[变更记录](../CHANGELOG.zh-CN.md)与 [v0.8.0 发布说明](releases/v0.8.0.zh-CN.md)。
 
 [English](STATUS.md) · [文档导航](INDEX.zh-CN.md)
 
-**稳定基线：v0.6.0。** 已支持的本地检索流程进入维护阶段。
-实际部署版本和覆盖范围以服务 `/status`、`/capabilities` 及网页页脚为准；
-发布源码不会自动升级其他部署或发布数据集。兼容的现有索引继续复用。
+**稳定基线：v0.8.0。** 完全复用既有元数据、Manticore 索引与版本关系 release，无需重建；
+软件发布、数据物化与服务升级仍分别验收。下文早期里程碑保留为交付历史。
+
+## v0.6.0 基线历史
 
 v0.6.0 纳入 rc10 阶段增加的自动版本审核的磁盘暂存、逐页恢复和可配置内存保护，判断规则
 保持不变。历史匹配任务需要验证迁移；部署和全量数据验收与源码实现分别确认。
