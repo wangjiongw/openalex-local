@@ -1,13 +1,72 @@
 # 变更记录
 
+[English](CHANGELOG.md) · [文档导航](docs/INDEX.zh-CN.md)
+
+## 版本演进与核心差异总览（`v0.1.0` → `v0.8.0`）
+
+| 版本 | 里程碑定位 | 数据与索引范围 | 版本合并与引用处理 | 核心接口与检索特点 |
+| --- | --- | --- | --- | --- |
+| **v0.8.0** | 检索层版本折叠与全库作者高速路由 | 4.92 亿 `author_works_index` + 7,685 万统一 `work_dedup_citations` + 223 万 `work_group_rank` | `search_folding=true`、作者全局折叠、按 `group_cited_by_groups:desc` 排序、全地学统一施引去重 | 根治跨学科全库作者 504（`<0.3s`）、消除高被引预印本 Top-N 截断与 20% 口径倒挂 |
+| **v0.7.x** (`0.7.0`–`0.7.3`) | 衍生版本组指标与批量检索增强 | 物化 `group_metrics`（110.7 万组）、`author_works_index`、`work_dedup_citations` | 边级精确去重 `group_cited_by_count` / `group_cited_by_groups`、代表版本选优纠偏、`scope=group` | `POST /v1/authors/batch`、`/v1/authors` `institution`/`country`/`affiliation_search`、独立 `title_equal` 提速、`select` 支持 `version_group_summary`/`citation_counts_summary`/`doi_conflict`/`preprint_warning` |
+| **v0.6.0** | 稳定本地检索与有界全地学版本匹配 | 4.92 亿元数据 + 7,685 万地学 Manticore + 265 万 arXiv + 全地学 `b017` 版本组 | 保守自动匹配（`automatic-bibliographic-v1`），保持单条记录计数（`search_folding=false`） | `/works` 默认走已发布索引、显式 `search_scope=metadata`、可落盘 ANTI JOIN 选样、arXiv 行号回读校验 |
+| **v0.5.0** | 独立可恢复版本关联体系 | 地学分层试跑 + 全量 arXiv 精确种子 | 独立关系 release、版本组 API 与网页切换、原始记录与参考文献不改写 | `/v1/works/{id}/version-group`、`/v1/version-groups/{id}`、版本组 JSON 下载 |
+| **v0.4.0–v0.4.1** | 可选 arXiv 来源与小型实体目录 | Kaggle arXiv（2010+）+ 导入元数据小型目录 | 精确 DOI 关联 arXiv ↔ OpenAlex、已确认发表版优先展示 | `/v1/arxiv/works`、`/v1/arxiv/lookup`、学科层级筛选与小型目录浏览 |
+| **v0.3.0–v0.3.2** | 稳定本地检索、实体目录与持久化导出 | Manticore 地学文献 + 2,881 万作者 + 12.1 万机构 | 保持独立记录语义，未合并版本 | 固定版本持久导出（`JSONL.gz`/`CSV`/`DOI`/`ID`）、显式免密 `auth_required: false`、响应式网页 |
+| **v0.1.0–v0.2.0rc1** | 本地 OpenAlex 快照基线与社区化拆分 | ClickHouse 全量元数据 + 引用边 + 可选 Manticore | 无 | 核心 `/v1/*` 与官方风格路由、MIT 社区架构、Linux x86_64/ARM64 原生引擎 |
+
+---
+
+## v0.8.0（2026-12-09）
+
+- **检索层版本折叠与按组被引排序（`search_folding=true`）**：
+  - 基于 `members` + `group_metrics` 物化轻量级 `{versions_db}.work_group_rank`（223 万条分组文献记录）。
+  - `/works` 与 `/v1/works` 双路由统一支持 `fold_versions=true` 以及 `sort=group_cited_by_groups:desc|asc`、`group_cited_by_count:desc|asc`、`dedup_cited_by_groups:desc|asc`。
+  - 作者过滤查询在 ClickHouse 内先跨该学者**全部文献**完成全局版本折叠与去重被引排序，再切分 Top-N（零截断）；全文检索采用有界扩大候选窗口 + 折叠 + 重排，解决高被引预印本对应的低被引正式版被截断问题。
+  - `/status` 正式汇报 `search_folding: true`、`search_folding_mode: "exact_author_and_windowed_search"`、`group_metrics_ready` 与 `unified_dedup_citations_ready`。
+- **零索引重建**：完全复用既有 7,685 万 Manticore 封存段；原始 OpenAlex JSON 与 schema-1/schema-2 生产签名逐字节不变。
+
+## v0.7.3（2026-12-09）
+
+- **全地学 7,685 万篇统一施引去重口径**：
+  - 新增可断点续跑的 ClickHouse 构建模块 `openalex_api/work_dedup_metrics.py`（`{versions_db}.work_dedup_citations`），为全部 7,685 万地学文献（无论是否进组）统一计算 `local_cited_by_count`、`dedup_cited_by_groups` 与 `citing_dedup_reduction`。
+  - 彻底消除此前“进组文献施引去重、未进组文献未去重”导致的 20% 引用口径倒挂问题。
+  - 在 `citation_counts_summary` 与 `/v1/works/{id}/citation-counts` 统一暴露 `dedup_cited_by_groups` 与 `citing_dedup_reduction`。
+
+## v0.7.2（2026-12-09）
+
+- **`search_scope=metadata` 作者查询直连 `author_works_index` 高速路径**：
+  - 在 `{db}.author_works_index` 上直接完成过滤、计数与排序，仅回源 `per_page` 条 JSON，将跨学科作者全库查询（`/works?search_scope=metadata&filter=authorships.author.id:...`）从 15 秒 504 超时降至 `< 0.3s`。
+  - 组合额外元数据条件时自动降级为字面 `id IN (...)` 主键预过滤。
+
+## v0.7.1（2026-12-08）
+
+- **批量投影契约补齐与 `/capabilities` 能力声明更新**：
+  - `/v1/works/batch`、`/v1/works/{id}`、`/v1/works` 与 `/works` 的 `select` 新增 `citation_counts_summary`，并在 `version_group_summary` 补全 `state`、`relation_type`、`members` 与 `citing_dedup_reduction`。
+  - `/v1/authors` 支持 `filter=country:XX`（经已发布 12.1 万机构目录映射国家码）。
+  - 官方风格 `/works` 接入 `fold_versions=true`；`/capabilities` 同步声明批量接口、作者过滤、虚拟字段与 `author_works_index_ready`。
+  - 新增 ClickHouse 原生分段构建模块 `openalex_api/author_works_index.py`（覆盖全量 4.92 亿文献）。
+
+## v0.7.0（2026-12-07）
+
+- **衍生版本组指标与代表版本选优修正（`openalex_api/version_metrics.py`）**：
+  - 物化 `{versions_db}.group_metrics`，提供边级精确去重 `group_cited_by_count`（`COUNT(DISTINCT citing)`）、施引组去重 `group_cited_by_groups` 与去重参考文献数 `group_referenced_works_count`。
+  - 修正代表版本选优规则（`choose_preferred`），优先选择无 `doi_conflict` 与 `preprint_warning` 的正式期刊发表版，并保留 `original_preferred_openalex_id`。
+  - 新增零外调书目诊断字段 `doi_conflict` 与 `preprint_warning`。
+  - `/v1/works/{id}/citations`、`/references`、`/citation-counts` 支持可选 `scope=group`（默认 `record`）；`/v1/works` 支持可选 `fold_versions=true`。
+- **作者批量点查、单位过滤与独立 `title_equal` 超时修复**：
+  - 新增 `POST /v1/authors/batch`（1–100 个 OpenAlex Author ID 或 ORCID，统一返回 HTTP 200 及逐项状态）。
+  - `/v1/authors` 支持 `filter=institution:I...`（映射到 `current_institution`）与 `affiliation_search=...`。
+  - 为独立 `title_equal` 查询与导出自动补充 `name` 词法预过滤，根治 15 秒 504 超时。
+- **包含 v0.6.0 后的维护更新**：
+  - 针对 `var/versions-retired.json` 登记的已退役关系版本返回 HTTP 410。
+  - 新增完整中英文 HTTP API 参考文档（`docs/API-REFERENCE.md` / `docs/API-REFERENCE.zh-CN.md`）。
+
 ## v0.6.0
 
 - 文献查询默认索引范围，与导出一致；全量元数据改为显式模式。
 - 有界进度统计、可落盘选样与 rc10 精确读取兼容。
 - 支持免密远端验收，整理双语稳定版文档。
 - 继续复用现有索引和已验收关系版本。
-
-[English](CHANGELOG.md) · [文档导航](docs/INDEX.zh-CN.md)
 
 ## 0.5.0 — v0.5.0
 

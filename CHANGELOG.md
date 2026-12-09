@@ -1,13 +1,72 @@
 # Changelog
 
+[中文](CHANGELOG.zh-CN.md) · [Documentation](docs/INDEX.md)
+
+## Version Comparison (`v0.1.0` → `v0.8.0`)
+
+| Version | Milestone Focus | Data / Index Scope | Version Merging & Citations | Key API / Retrieval Highlights |
+| --- | --- | --- | --- | --- |
+| **v0.8.0** | Search folding & full-corpus author fast path | 492M `author_works_index` + 76.85M unified `work_dedup_citations` + 2.23M `work_group_rank` | `search_folding=true`, global author folding, `group_cited_by_groups:desc` sort, unified citing-group dedup | Eliminates cross-disciplinary 504 timeouts (`<0.3s`), eliminates Top-N preprint truncation & 20% citation inversion |
+| **v0.7.x** (`0.7.0`–`0.7.3`) | Derived version-group metrics & batch ergonomics | Materialized `group_metrics` (1.11M groups), `author_works_index`, `work_dedup_citations` | Exact edge-deduplicated `group_cited_by_count` / `group_cited_by_groups`, refined `preferred_openalex_id`, `scope=group` | `POST /v1/authors/batch`, `/v1/authors` `institution`/`country`/`affiliation_search`, standalone `title_equal` fix, `select=version_group_summary,citation_counts_summary,doi_conflict,preprint_warning` |
+| **v0.6.0** | Stable local retrieval & bounded full-scope matching | 492M metadata + 76.85M Earth Manticore + 2.65M arXiv + full-Earth `b017` groups | Conservative automatic matching (`automatic-bibliographic-v1`), record-level counts (`search_folding=false`) | Default indexed `/works` scope, explicit `search_scope=metadata`, spilling anti-join & bounded progress SQL, verified arXiv row hydration |
+| **v0.5.0** | Conservative version relationship releases | Stratified Earth pilot + full arXiv exact seeds | Independent relationship releases, version-group API/UI switcher, raw records preserved | `/v1/works/{id}/version-group`, `/v1/version-groups/{id}`, group JSON download |
+| **v0.4.0–v0.4.1** | Optional arXiv source & small entity directories | Kaggle arXiv (2010+) + imported small directories | Exact DOI arXiv ↔ OpenAlex publication-first display | `/v1/arxiv/works`, `/v1/arxiv/lookup`, subject hierarchy & small-directory browsing |
+| **v0.3.0–v0.3.2** | Stable local search, entity catalogs & exports | Manticore Earth works + 28.8M authors + 121k institutions | Independent records only | Durable pinned exports (`JSONL.gz`/`CSV`/`DOI`/`ID`), optional keyless `auth_required: false`, responsive web UI |
+| **v0.1.0–v0.2.0rc1** | Local OpenAlex snapshot baseline & community split | ClickHouse metadata + reference edges + optional Manticore | None | Core `/v1/*` and official-style routes, MIT community layout, Linux x86_64/ARM64 native engines |
+
+---
+
+## v0.8.0 (2026-12-09)
+
+- **Search folding & group-citation sorting (`search_folding=true`)**:
+  - Materialize lightweight `{versions_db}.work_group_rank` (2.23M grouped works) from `members` + `group_metrics`.
+  - Support `fold_versions=true` and `sort=group_cited_by_groups:desc|asc`, `group_cited_by_count:desc|asc`, `dedup_cited_by_groups:desc|asc` on both `/works` and `/v1/works`.
+  - Author-filtered queries fold and sort globally across all of an author's works in ClickHouse before slicing Top-N (zero truncation); text queries use a bounded over-fetch window + group folding + re-ranking (lifting high-cited preprints paired with low-cited published versions).
+  - `/status` reports `search_folding: true`, `search_folding_mode: "exact_author_and_windowed_search"`, `group_metrics_ready`, and `unified_dedup_citations_ready`.
+- **Reuses existing Manticore indexes**: Zero rebuild of the 76.85M sealed Manticore segments; original OpenAlex JSON and schema-1/schema-2 producer signatures remain byte-identical.
+
+## v0.7.3 (2026-12-09)
+
+- **Unified citing-group deduplicated citations across all Earth works**:
+  - Add resumable ClickHouse builder `openalex_api/work_dedup_metrics.py` (`{versions_db}.work_dedup_citations`) computing `local_cited_by_count`, `dedup_cited_by_groups`, and `citing_dedup_reduction` for all 76.85M Earth works (grouped and ungrouped alike).
+  - Eliminate the 20% citation-basis inversion where grouped works previously used citing-group deduplication while ungrouped works used raw un-deduplicated counts.
+  - Surface `dedup_cited_by_groups` and `citing_dedup_reduction` in both `citation_counts_summary` and `/v1/works/{id}/citation-counts`.
+
+## v0.7.2 (2026-12-09)
+
+- **Direct `author_works_index` fast path for `search_scope=metadata`**:
+  - Execute filtering, counting, and sorting directly on `{db}.author_works_index` and hydrate only the requested `per_page` JSON records from `entities`, reducing cross-disciplinary `/works?search_scope=metadata&filter=authorships.author.id:...` queries from 15s 504 timeouts to `< 0.3s`.
+  - Fallback literal `id IN (...)` prefiltering when additional non-indexed metadata predicates are combined with author/ORCID filters.
+
+## v0.7.1 (2026-12-08)
+
+- **Batch projection contracts & `/capabilities` updates**:
+  - Add `citation_counts_summary` to virtual `select` fields on `/v1/works/batch`, `/v1/works/{id}`, `/v1/works`, and `/works`, and enrich `version_group_summary` with `state`, `relation_type`, `members`, and `citing_dedup_reduction`.
+  - Support `filter=country:XX` on `/v1/authors` via the published 121k institutions catalog.
+  - Add `fold_versions=true` support to official-style `/works` and update `/capabilities` with all batch endpoints, author filters, virtual fields, and `author_works_index_ready`.
+  - Add resumable ClickHouse-native `openalex_api/author_works_index.py` builder covering all 492M imported works.
+
+## v0.7.0 (2026-12-07)
+
+- **Derived version-group metrics & canonical preference refinement (`openalex_api/version_metrics.py`)**:
+  - Materialize `{versions_db}.group_metrics` with exact edge-deduplicated `group_cited_by_count` (`COUNT(DISTINCT citing)`), citing-group deduplicated `group_cited_by_groups`, and deduplicated `group_referenced_works_count`.
+  - Refine `preferred_openalex_id` selection (`choose_preferred`) to prioritize clean published journal articles over mislabeled preprints or DOI-conflicted records while preserving `original_preferred_openalex_id`.
+  - Add zero-external-call diagnostics `doi_conflict` and `preprint_warning` in virtual `select`.
+  - Add `scope=group` (default `record`) on `/v1/works/{id}/citations`, `/references`, and `/citation-counts`, and optional `fold_versions=true` on `/v1/works`.
+- **Author batch lookup, affiliation filtering & standalone `title_equal` fix**:
+  - Add `POST /v1/authors/batch` (1–100 OpenAlex Author IDs or ORCIDs, uniform HTTP 200 with per-item status).
+  - Support `filter=institution:I...` (alias for `current_institution`) and `affiliation_search=...` on `/v1/authors`.
+  - Automatically add a lexical `name` prefilter for standalone `title_equal` queries (and exports), resolving 15s 504 timeouts.
+- **Post-v0.6.0 maintenance included**:
+  - Return HTTP 410 for explicitly requested retired relationship releases listed in `var/versions-retired.json`.
+  - Add complete bilingual HTTP API reference (`docs/API-REFERENCE.md` and `docs/API-REFERENCE.zh-CN.md`).
+
 ## v0.6.0
 
 - Default indexed work queries and matching export scope; explicit full-metadata mode.
 - Bounded progress statistics and spilling source selection; exact rc10 read compatibility.
 - Keyless remote qualification support and paired stable-release documentation.
 - Existing indexes and qualified relationship releases are reused.
-
-[中文](CHANGELOG.zh-CN.md) · [Documentation](docs/INDEX.md)
 
 ## 0.5.0 — v0.5.0
 
