@@ -1190,11 +1190,15 @@ def citation_counts(
             f"SELECT count() n FROM {db}.entities FINAL WHERE entity='works' AND id IN (SELECT concat('W',toString(cited)) FROM {db}.references_out FINAL WHERE citing={n}) FORMAT JSONEachRow"
         )[0]["n"]
     )
+    from . import work_dedup_metrics
+    dedup = work_dedup_metrics.lookup(b, [work_id]).get(work_id)
     out = {
         "generation": g,
         "complete": meta.get("complete", False),
         "cited_by_count": r.get("cited_by_count"),
         "local_cited_by_count": incoming,
+        "dedup_cited_by_groups": dedup["dedup_cited_by_groups"] if dedup else incoming,
+        "citing_dedup_reduction": dedup["citing_dedup_reduction"] if dedup else 0,
         "snapshot_counts_by_year": r.get("counts_by_year"),
         "raw_reference_array_length": len(r.get("referenced_works") or []),
         "unique_reference_edges": outgoing,

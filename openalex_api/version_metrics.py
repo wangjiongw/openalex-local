@@ -241,6 +241,9 @@ def citation_counts_summaries(backend, docs: dict[str, dict], summary_map: dict[
     """Build compact citation_counts_summary dicts keyed by canonical work_id."""
     if summary_map is None:
         summary_map = summaries(backend, list(docs), manifest=manifest)
+    from . import work_dedup_metrics
+    ungrouped_ids = [wid for wid in docs if wid not in summary_map]
+    dedup_map = work_dedup_metrics.lookup(backend, ungrouped_ids, manifest=manifest) if ungrouped_ids else {}
     out = {}
     for wid, rec in docs.items():
         s = summary_map.get(wid)
@@ -251,19 +254,22 @@ def citation_counts_summaries(backend, docs: dict[str, dict], summary_map: dict[
                 "group_id": s.get("group_id"),
                 "group_cited_by_count": s.get("group_cited_by_count"),
                 "group_cited_by_groups": s.get("group_cited_by_groups"),
+                "dedup_cited_by_groups": s.get("group_cited_by_groups"),
                 "citing_dedup_reduction": s.get("citing_dedup_reduction"),
                 "group_referenced_works_count": s.get("group_referenced_works_count"),
                 "metrics_ready": bool(s.get("metrics_ready")),
             }
         else:
+            d = dedup_map.get(wid)
             out[wid] = {
                 "cited_by_count": rec_cites,
                 "group_id": None,
-                "group_cited_by_count": rec_cites,
-                "group_cited_by_groups": rec_cites,
-                "citing_dedup_reduction": 0,
+                "group_cited_by_count": d["local_cited_by_count"] if d else rec_cites,
+                "group_cited_by_groups": d["dedup_cited_by_groups"] if d else rec_cites,
+                "dedup_cited_by_groups": d["dedup_cited_by_groups"] if d else rec_cites,
+                "citing_dedup_reduction": d["citing_dedup_reduction"] if d else 0,
                 "group_referenced_works_count": len(rec.get("referenced_works") or []),
-                "metrics_ready": False,
+                "metrics_ready": bool(d),
             }
     return out
 
