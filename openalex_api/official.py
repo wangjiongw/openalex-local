@@ -526,38 +526,78 @@ def execute(b, meta, entity, params):
             indexed = False
         use_search = indexed or "search_scope" in params or any(k in SCOPES for k in params) or any(k in FILTER_SEARCH for k, _ in filters)
     if not small_directory and use_search:
-        from .api import require_search, search_listing
+        from .api import require_search, search_listing, enrich_works, requested_virtual_fields, selected
         from .official_text import build
+        from . import author_works_index
+
+        fold_versions = str(params.get("fold_versions", "")).lower() in ("true", "1")
+        if fold_versions and entity != "works":
+            raise ValueError("fold_versions applies only to works")
+        req_sort = params.get("sort")
+        is_group_sort = req_sort in author_works_index.GROUP_SORTS
+        if entity == "works" and (fold_versions or is_group_sort) and not any(k in SCOPES for k in params) and not any(k in FILTER_SEARCH for k, _ in filters):
+            g_cur = meta["generation"]
+            if author_works_index.is_ready(b, g_cur) and author_works_index.can_fast_execute(filters, req_sort, group, sample, cursor):
+                total, page_ids, collapsed = author_works_index.fast_page(b, g_cur, filters, req_sort, page, per_page, fold_versions=fold_versions)
+                docs = b.details(g_cur, "works", page_ids) if page_ids else {}
+                docs = enrich_works(b, docs, params.get("select"))
+                records = [selected(docs[k], params.get("select")) for k in page_ids if k in docs]
+                return {
+                    "meta": {
+                        "count": total,
+                        "db_response_time_ms": round((time.monotonic() - started) * 1000),
+                        "page": page,
+                        "per_page": per_page,
+                        "groups_count": None,
+                        "generation": g_cur,
+                        "search_scope": params.get("search_scope", "available"),
+                        "query_backend": "author_works_index",
+                        "folded_versions": fold_versions,
+                        "collapsed_duplicates": collapsed,
+                    },
+                    "results": records,
+                    "group_by": [],
+                }
 
         require_search(meta, entity)
         if group or sample:
             raise ValueError("indexed group_by/sample is not supported; use search_scope=metadata without text search")
+        build_params = dict(params, sort="cited_by_count:desc") if is_group_sort else params
         try:
-            body = build(entity, params, filters)
+            body = build(entity, build_params, filters)
         except ValueError as error:
             raise ValueError(str(error) + "; for source metadata predicates use search_scope=metadata") from error
         if entity in ("authors", "institutions"):
             from .catalogs import include_aliases
             include_aliases(body["query"])
-        fold_versions = str(params.get("fold_versions", "")).lower() in ("true", "1")
-        if fold_versions and entity != "works":
-            raise ValueError("fold_versions applies only to works")
-        from .api import enrich_works, requested_virtual_fields, selected
         want_virtual = entity == "works" and bool(requested_virtual_fields(params.get("select")))
-        inner_select = None if (fold_versions or want_virtual) else params.get("select")
-        result = search_listing(entity, body, inner_select, page, per_page, cursor, scores=True, search_scope=params.get("search_scope", "available"))
-        if fold_versions or want_virtual:
+        inner_select = None if (fold_versions or want_virtual or is_group_sort) else params.get("select")
+        fetch_per_page = min(100, max(per_page * 3, 100)) if (is_group_sort and page == 1 and not cursor) else per_page
+        result = search_listing(entity, body, inner_select, page, fetch_per_page, cursor, scores=True, search_scope=params.get("search_scope", "available"))
+        if fold_versions or want_virtual or is_group_sort:
             records = result["results"]
             if fold_versions:
                 from . import version_metrics
                 records, collapsed = version_metrics.fold_work_results(b, result["meta"]["generation"], records)
                 result["meta"]["folded_versions"] = True
                 result["meta"]["collapsed_duplicates"] = collapsed
+            if is_group_sort:
+                from . import version_metrics
+                by_key = {canonical_id(r.get("id")): r for r in records if canonical_id(r.get("id"))}
+                c_map = version_metrics.citation_counts_summaries(b, by_key)
+                sort_field, _, sort_dir = req_sort.partition(":")
+                metric_key = "group_cited_by_count" if sort_field == "group_cited_by_count" else "dedup_cited_by_groups"
+                records.sort(
+                    key=lambda r: (int((c_map.get(canonical_id(r.get("id"))) or {}).get(metric_key) or r.get("cited_by_count") or 0), canonical_id(r.get("id")) or ""),
+                    reverse=(sort_dir != "asc"),
+                )
+                records = records[:per_page]
             if want_virtual:
                 by_key = {canonical_id(r.get("id")): r for r in records if canonical_id(r.get("id"))}
                 enriched = enrich_works(b, by_key, params.get("select"))
                 records = [enriched.get(canonical_id(r.get("id")), r) for r in records]
             result["results"] = [selected(r, params.get("select")) for r in records]
+            result["meta"]["per_page"] = per_page
         result["group_by"] = []
         result["meta"].update(page=None if cursor else page, groups_count=None,
             db_response_time_ms=round((time.monotonic() - started) * 1000),
@@ -596,23 +636,28 @@ def execute(b, meta, entity, params):
         return result
     if entity == "works" and filters and not directory_terms:
         from . import author_works_index
+        fold_versions = str(params.get("fold_versions", "")).lower() in ("true", "1")
         if author_works_index.is_ready(b, g) and author_works_index.can_fast_execute(filters, params.get("sort"), group, sample, cursor):
-            total, page_ids = author_works_index.fast_page(b, g, filters, params.get("sort"), page, per_page)
+            total, page_ids, collapsed = author_works_index.fast_page(b, g, filters, params.get("sort"), page, per_page, fold_versions=fold_versions)
             docs = b.details(g, "works", page_ids) if page_ids else {}
             from .api import enrich_works, selected
             docs = enrich_works(b, docs, params.get("select"))
             records = [selected(docs[k], params.get("select")) for k in page_ids if k in docs]
+            meta_out = {
+                "count": total,
+                "db_response_time_ms": round((time.monotonic() - started) * 1000),
+                "page": page,
+                "per_page": per_page,
+                "groups_count": None,
+                "generation": g,
+                "search_scope": "metadata",
+                "query_backend": "author_works_index",
+            }
+            if fold_versions:
+                meta_out["folded_versions"] = True
+                meta_out["collapsed_duplicates"] = collapsed
             return {
-                "meta": {
-                    "count": total,
-                    "db_response_time_ms": round((time.monotonic() - started) * 1000),
-                    "page": page,
-                    "per_page": per_page,
-                    "groups_count": None,
-                    "generation": g,
-                    "search_scope": "metadata",
-                    "query_backend": "author_works_index",
-                },
+                "meta": meta_out,
                 "results": records,
                 "group_by": [],
             }

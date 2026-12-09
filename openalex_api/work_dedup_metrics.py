@@ -52,6 +52,52 @@ def ensure_tables(backend, manifest: dict):
         ) ENGINE = ReplacingMergeTree()
         ORDER BY work_id"""
     )
+    backend.ch(
+        f"""CREATE TABLE IF NOT EXISTS {vdb}.work_group_rank (
+            work_id String,
+            work_num UInt64,
+            group_id String,
+            preferred_work_id String,
+            is_canonical UInt8,
+            group_cited_by_count UInt32,
+            group_cited_by_groups UInt32
+        ) ENGINE = ReplacingMergeTree()
+        ORDER BY work_id"""
+    )
+
+
+def build_work_group_rank(backend, release: str | None = None) -> dict:
+    """Materialize lightweight `{vdb}.work_group_rank` from `members` + `group_metrics`."""
+    manifest = pipeline.published(release) if release else pipeline.published()
+    vdb = pipeline.table(manifest)
+    ensure_tables(backend, manifest)
+    t0 = time.time()
+    backend.ch(f"TRUNCATE TABLE IF EXISTS {vdb}.work_group_rank")
+    backend.ch(
+        f"""INSERT INTO {vdb}.work_group_rank
+        SELECT
+            m.id AS work_id,
+            toUInt64(substring(m.id, 2)) AS work_num,
+            m.group_id AS group_id,
+            JSONExtractString(g.payload, 'preferred_openalex_id') AS preferred_work_id,
+            toUInt8(m.id = JSONExtractString(g.payload, 'preferred_openalex_id')) AS is_canonical,
+            toUInt32(JSONExtractInt(g.payload, 'group_cited_by_count')) AS group_cited_by_count,
+            toUInt32(JSONExtractInt(g.payload, 'group_cited_by_groups')) AS group_cited_by_groups
+        FROM {vdb}.members AS m FINAL
+        INNER JOIN {vdb}.group_metrics AS g FINAL ON m.group_id = g.group_id
+        WHERE startsWith(m.id, 'W')
+        SETTINGS max_threads=4, max_memory_usage=8589934592"""
+    )
+    rows = int(backend.ch(f"SELECT count() n FROM {vdb}.work_group_rank FORMAT JSONEachRow")[0]["n"])
+    res = {
+        "release": manifest["release"],
+        "state": "complete",
+        "rows": rows,
+        "elapsed_seconds": round(time.time() - t0, 2),
+        "updated": time.time(),
+    }
+    atomic_json(ROOT / "var/versions" / manifest["release"] / "work-group-rank-progress.json", res)
+    return res
 
 
 def lookup(backend, work_ids: list[str], manifest: dict | None = None) -> dict[str, dict]:

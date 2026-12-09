@@ -696,16 +696,58 @@ def listing(
         include_aliases(inst_body["query"])
         inst_res = search_listing("institutions", inst_body, "id", 1, 100, None, "bounded", search_scope="available")
         affil_ids = [canonical_id(r.get("id")) for r in inst_res.get("results") or [] if canonical_id(r.get("id"))]
-    body = query(entity, search, search_field, effective_filter, corpus, sort, group_by, author_search, affiliation_institution_ids=affil_ids)
+    from . import author_works_index
+    is_group_sort = entity == "works" and sort in author_works_index.GROUP_SORTS
+    if entity == "works" and (fold_versions or is_group_sort) and not search and not author_search and title_equal is None and corpus == "all" and not group_by and not cursor and effective_filter:
+        # Exact global folding & group-citation sorting for pure author/ORCID filters.
+        parts = [item.split(":", 1) for item in effective_filter.split(",") if ":" in item]
+        mapped = []
+        pure_author = bool(parts)
+        for k, v in parts:
+            if k == "author":
+                mapped.append(("authorships.author.id", v))
+            elif k == "orcid":
+                mapped.append(("authorships.author.orcid", v))
+            else:
+                pure_author = False
+                break
+        if pure_author:
+            meta_cur = generation()
+            g_cur = meta_cur["generation"]
+            b = backend()
+            if author_works_index.is_ready(b, g_cur) and author_works_index.can_fast_execute(mapped, sort, None, None, None):
+                total, page_ids, collapsed = author_works_index.fast_page(b, g_cur, mapped, sort, page, per_page, fold_versions=fold_versions)
+                docs = b.details(g_cur, "works", page_ids) if page_ids else {}
+                docs = enrich_works(b, docs, select)
+                records = [selected(docs[k], select) for k in page_ids if k in docs]
+                return {
+                    "meta": {
+                        "generation": g_cur,
+                        "search_scope": search_scope,
+                        "query_backend": "author_works_index",
+                        "count": total,
+                        "count_relation": "eq",
+                        "per_page": per_page,
+                        "page": page,
+                        "next_cursor": None,
+                        "folded_versions": fold_versions,
+                        "collapsed_duplicates": collapsed,
+                    },
+                    "results": records,
+                    "group_by": None,
+                }
+    effective_sort = "cited_by_count:desc" if is_group_sort else sort
+    body = query(entity, search, search_field, effective_filter, corpus, effective_sort, group_by, author_search, affiliation_institution_ids=affil_ids)
     if title_equal is not None:
         body["query"] = title_equal_filter(body["query"], title_equal, has_search=bool(search))
     if entity in ("authors", "institutions"):
         from .catalogs import include_aliases
         include_aliases(body["query"])
     want_virtual = entity == "works" and bool(requested_virtual_fields(select))
-    if not fold_versions and not want_virtual:
+    if not fold_versions and not want_virtual and not is_group_sort:
         return search_listing(entity, body, select, page, per_page, cursor, count, search_scope=search_scope)
-    result = search_listing(entity, body, None, page, per_page, cursor, count, search_scope=search_scope)
+    fetch_per_page = min(100, max(per_page * 3, 100)) if (is_group_sort and page == 1 and not cursor) else per_page
+    result = search_listing(entity, body, None, page, fetch_per_page, cursor, count, search_scope=search_scope)
     b = backend()
     records = result["results"]
     if fold_versions:
@@ -713,11 +755,23 @@ def listing(
         records, collapsed = version_metrics.fold_work_results(b, result["meta"]["generation"], records)
         result["meta"]["folded_versions"] = True
         result["meta"]["collapsed_duplicates"] = collapsed
+    if is_group_sort:
+        from . import version_metrics
+        by_key = {canonical_id(r.get("id")): r for r in records if canonical_id(r.get("id"))}
+        c_map = version_metrics.citation_counts_summaries(b, by_key)
+        sort_field, _, sort_dir = sort.partition(":")
+        metric_key = "group_cited_by_count" if sort_field == "group_cited_by_count" else "dedup_cited_by_groups"
+        records.sort(
+            key=lambda r: (int((c_map.get(canonical_id(r.get("id"))) or {}).get(metric_key) or r.get("cited_by_count") or 0), canonical_id(r.get("id")) or ""),
+            reverse=(sort_dir != "asc"),
+        )
+        records = records[:per_page]
     if want_virtual:
         by_key = {canonical_id(r.get("id")): r for r in records if canonical_id(r.get("id"))}
         enriched = enrich_works(b, by_key, select)
         records = [enriched.get(canonical_id(r.get("id")), r) for r in records]
     result["results"] = [selected(r, select) for r in records]
+    result["meta"]["per_page"] = per_page
     return result
 
 
