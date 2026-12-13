@@ -95,6 +95,16 @@ def main():
         elif path == '/v1/authors':
             state['last_author_params'] = params
             data = {'results': [{'id': 'https://openalex.org/A1', 'display_name': 'A. Author', 'country_code': 'US'}], 'meta': {'count': 1}}
+        elif path == '/v1/works/batch':
+            data = {'results': [{'input': 'W2', 'status': 'found', 'results': [records['W2']]}]}
+        elif path == '/v1/authors/batch':
+            data = {'results': [{'input': 'A1', 'status': 'found', 'results': [{'id': 'https://openalex.org/A1', 'display_name': 'A. Author'}]}]}
+        elif path == '/v1/references/match':
+            data = {'results': [{'status': 'matched', 'match': records['W2'], 'candidates': []}]}
+        elif path.endswith('/citation-counts'):
+            data = {'local_cited_by_count': 12, 'dedup_cited_by_groups': 10, 'citing_dedup_reduction': 2, 'resolved_reference_targets': 3}
+        elif path == '/metrics':
+            data = {'requests_total': 42, 'slow_requests_total': 1, 'overload_rejected_total': 0, 'hot_cache': {'details': {'hits': 20, 'entries': 10, 'hit_rate': 0.8}}}
         elif path.endswith('/references'):
             if state['failure']:
                 route.fulfill(status=503, json={'detail': 'Synthetic unavailable'})
@@ -295,6 +305,19 @@ def main():
         page.locator('#search-button').click()
         assert state.get('last_author_params', {}).get('affiliation_search') == ['MIT']
         assert 'country:US' in (state.get('last_author_params', {}).get('filter') or [''])[0]
+        # v0.8.2 UI controls: active filter chips, citation copy bar, workbench tabs, and zero overflow
+        expect(page.locator('#active-chips .filter-chip')).to_have_count(2)
+        page.locator('#active-chips .chip-remove').first.click()
+        expect(page.locator('#active-chips .filter-chip')).to_have_count(1)
+        page.locator('#btn-wb-batch').click()
+        expect(page.locator('#workbench-panel')).to_be_visible()
+        page.locator('.wb-textarea').fill('W2')
+        page.get_by_role('button', name='开始批量查询').click()
+        expect(page.locator('#workbench-body')).to_contain_text('唯一命中 1')
+        page.locator('#btn-wb-monitor').click()
+        expect(page.locator('#workbench-body')).to_contain_text('本 Worker 请求数')
+        page.locator('#workbench-close').click()
+        expect(page.locator('#workbench-panel')).to_be_hidden()
         for width in [1440,1024,760,390]:
             page.set_viewport_size({'width':width,'height':1000})
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
@@ -303,7 +326,11 @@ def main():
     result = {'passed': True, 'widths': [1440, 1024, 760, 390], 'synthetic_only': True,
               'checks': ['layout', 'disclosures', 'source-empty', 'missing-field', 'directions',
                          'pagination', 'unresolved-ID', 'request-error', 'source-mismatch',
-                         'keyboard-tabs', 'query-URL', 'filter-reset', 'active-conditions', 'selection-count', 'service-version','taxonomy-hierarchy','taxonomy-filter-payload','taxonomy-URL', 'version-preference', 'manual-version-selection', 'version-reference-provenance', 'version-group-download', 'single-target-notice-no-auto-jump','pending-version-candidates','candidate-evidence','candidate-no-auto-jump'], 'page_errors': errors}
+                         'keyboard-tabs', 'query-URL', 'filter-reset', 'active-conditions', 'active-filter-chips',
+                         'workbench-batch', 'workbench-monitor', 'selection-count', 'service-version',
+                         'taxonomy-hierarchy','taxonomy-filter-payload','taxonomy-URL', 'version-preference',
+                         'manual-version-selection', 'version-reference-provenance', 'version-group-download',
+                         'single-target-notice-no-auto-jump','pending-version-candidates','candidate-evidence','candidate-no-auto-jump'], 'page_errors': errors}
     (args.output / 'acceptance.json').write_text(json.dumps(result, indent=2) + '\n')
     print(json.dumps(result))
 
