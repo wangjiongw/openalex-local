@@ -1,13 +1,14 @@
-# v0.8.1 scope and operations
+# v0.8.2 scope and operations
 
-## v0.8.1 maintenance baseline
+## v0.8.2 maintenance baseline
 
-v0.8.1 reuses published metadata, text indexes, and validated relationship releases without
-rebuild. It hardens supervision (`disk_emergency_stop_engines: false`, all-profile
-`workspace.claim()`, bounded auto-restart for `api`/`export-worker`/`monitor`, `version_drift`
-checks, `RLIMIT_NOFILE` checks, Manticore log rotation, `oa config audit`, `oa state prune`,
-`oa index`) and adds Agent-ready hot caching, configurable broad-query threads,
-`per_worker_concurrency`, and `GET /metrics`. See [v0.8.1 release notes](releases/v0.8.1.md).
+v0.8.2 reuses published metadata, text indexes, and validated relationship releases without
+rebuild. Building on v0.8.1 supervision & Agent concurrency hardening (`disk_emergency_stop_engines: false`,
+all-profile `workspace.claim()`, bounded auto-restart, `version_drift` & `RLIMIT_NOFILE` checks,
+Manticore log rotation, hot caches, `per_worker_concurrency`, `GET /metrics`), v0.8.2 upgrades
+the packaged Web UI to modular native ES Modules with a Research Workbench drawer (Batch Lookup,
+Reference Matcher, local Basket & History, live `/metrics` monitor), Citation Copy Bar, SVG
+trend chart, and Author Workspace. See [v0.8.2 release notes](releases/v0.8.2.md).
 
 When upgrading software in place, restart **`monitor`**, **`export-worker`**, and **`api`**
 together so all stateless services run the same version and `version_drift` stays empty.
@@ -15,7 +16,7 @@ Earlier milestone sections below describe delivery history.
 
 [中文](RELEASE.zh-CN.md) · [Documentation](INDEX.md)
 
-Git tag: `v0.8.1`. Package/API version: `0.8.1` (PEP 440). This is a
+Git tag: `v0.8.2`. Package/API version: `0.8.2` (PEP 440). This is a
 GitHub stable release of the existing toolchain, not a new production dataset.
 Existing data requires explicit compatibility checks and controlled publication; publishing source does not automatically upgrade other installations.
 

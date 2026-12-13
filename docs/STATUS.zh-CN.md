@@ -1,19 +1,17 @@
 # 项目当前状态
 
-## v0.8.1 维护基线
+## v0.8.2 维护基线
 
-v0.8.1 在 v0.8.0（全库 `author_works_index`、全地学统一 `work_dedup_citations`、
-`group_metrics` / `work_group_rank`、`fold_versions=true`、`POST /v1/authors/batch`、
-作者 `institution`/`country`/`affiliation_search` 过滤及 `doi_conflict`/`preprint_warning`）
-基础上，完成运维与高并发加固及端到端收口：读写分级磁盘保护（`disk_emergency_stop_engines: false`）、
-全模式 `workspace.claim()`、无状态服务有界退避自愈、配置/Manifest/不可变热点 LRU 缓存、
-可配置 `manticore_broad_threads`、显式 `per_worker_concurrency`、`GET /metrics`（Prometheus/JSON）、
-导出虚拟字段增强与 `author_works_index` 加速、Web UI 全量接线以及 `oa index` / `oa config audit` /
-`oa state prune` CLI。详见[变更记录](../CHANGELOG.zh-CN.md)与 [v0.8.1 发布说明](releases/v0.8.1.zh-CN.md)。
+v0.8.2 在 v0.8.1（配置运维加固、Agent 高并发优化、`/metrics` 及 v0.8.0 检索版本折叠与统一去重指标）
+基础上，将内置 Web 界面重构为模块化原生 ES Module 科研检索与分析工作台：紧凑单行顶栏、可移除筛选胶囊、
+实体消歧浮层、关键词高亮与内联摘要、详情浏览面包屑、BibTeX／APA／RIS／DOI／ID 一键引用栏、纯 SVG
+年度被引趋势图与按需 `/citation-counts` 核验、结构化开放获取／PDF 链接、学者工作区，以及集成批量查询、
+书目匹配、本地收藏／历史与 `/metrics` 监控的科研工作台抽屉。详见[变更记录](../CHANGELOG.zh-CN.md)与
+[v0.8.2 发布说明](releases/v0.8.2.zh-CN.md)。
 
 [English](STATUS.md) · [文档导航](INDEX.zh-CN.md)
 
-**稳定基线：v0.8.1。** 完全复用既有元数据、Manticore 索引与版本关系 release，无需重建；
+**稳定基线：v0.8.2。** 完全复用既有元数据、Manticore 索引与版本关系 release，无需重建；
 软件发布、数据物化与服务升级仍分别验收。下文早期里程碑保留为交付历史。
 
 ## v0.6.0 基线历史
@@ -36,7 +34,7 @@ v0.6.0 纳入 rc10 阶段增加的自动版本审核的磁盘暂存、逐页恢�
 | 元数据 | ClickHouse 可恢复导入、完整源 JSON、标识符与引用关系 | 保留原始输入，源缺失字段保持缺失 |
 | 可选检索 | 地学示例、Manticore 构建／验收／发布、实体目录 | 仅已发布范围与字段可搜索；地学是示例，不是项目学科限制 |
 | API 与 CLI | DOI／ID、词法文本、已支持的组合过滤和引用展开 | 以已支持路由为契约，不承诺完整官方 API 对齐 |
-| 网页 | 紧凑检索、常用／高级筛选、重置及条件提示、结果勾选／导出数量、桌面／移动详情 | 预印本仍是独立记录，明确提示源数据覆盖 |
+| 网页 | 模块化原生 ES Module 工作台：条件胶囊、实体消歧浮层、内联摘要、引用复制栏、SVG 趋势图、OA／PDF 链接、学者工作区及批量／匹配／收藏／监控抽屉 | 预印本仍是独立记录，明确提示源数据覆盖 |
 | 导出 | API／CLI／网页的 JSONL.gz／CSV／DOI／ID、固定版本任务、取消／恢复和下载 | 不自动下载 PDF，也不自动导出所有引用目标的完整记录 |
 | 运维 | 原生 Linux x86_64／ARM64 包、workspace 单一写入者、持久产物、显式检查与回滚指引 | 源码／软件包发布、数据发布和服务升级分别进行 |
 

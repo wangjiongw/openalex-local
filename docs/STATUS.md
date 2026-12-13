@@ -1,22 +1,21 @@
 # Current project status
 
-## v0.8.1 maintenance baseline
+## v0.8.2 maintenance baseline
 
-v0.8.1 builds on v0.8.0 (full-corpus `author_works_index`, unified `work_dedup_citations`,
-`group_metrics` / `work_group_rank`, `fold_versions=true`, `POST /v1/authors/batch`,
-author `institution`/`country`/`affiliation_search` filters, `doi_conflict`/`preprint_warning`)
-with operational hardening, Agent-ready concurrency controls and end-to-end polish:
-safe `disk-emergency` writer-only protection (`disk_emergency_stop_engines: false`),
-all-profile `workspace.claim()`, bounded auto-restart for stateless services,
-`cached_config()` / manifest / immutable LRU hot caches, configurable `manticore_broad_threads`,
-explicit `per_worker_concurrency`, `GET /metrics` (Prometheus/JSON), export virtual-field
-enrichment & `author_works_index` acceleration, Web UI v0.8 controls, and `oa index` /
-`oa config audit` / `oa state prune` CLI commands. See [CHANGELOG](../CHANGELOG.md) and
-the [v0.8.1 release notes](releases/v0.8.1.md).
+v0.8.2 builds on v0.8.1 (ops hardening, Agent concurrency controls, `/metrics`,
+and v0.8.0 derived search folding/deduplicated metrics) by upgrading the packaged
+Web UI into a modular native ES-Module scholarly workspace: compact sticky masthead,
+removable active filter chips, rich entity autocomplete popovers, keyword highlights,
+inline abstract preview, multi-hop detail breadcrumbs, BibTeX/APA/RIS/DOI/ID copy bar,
+pure-SVG `counts_by_year` sparkline + on-demand `/citation-counts`, structured OA/PDF
+locations, Author Workspace, and a Research Workbench drawer (`POST /v1/works/batch`,
+`POST /v1/authors/batch`, `POST /v1/references/match`, `localStorage` basket/history,
+and `/metrics` monitor). See [CHANGELOG](../CHANGELOG.md) and the
+[v0.8.2 release notes](releases/v0.8.2.md).
 
 [中文](STATUS.zh-CN.md) · [Documentation](INDEX.md)
 
-**Stable baseline: v0.8.1.** Existing metadata, Manticore indexes, and relationship
+**Stable baseline: v0.8.2.** Existing metadata, Manticore indexes, and relationship
 releases are reused without rebuild; software deployment and data publication remain
 separate. Earlier milestone sections below describe delivery history.
 
@@ -47,7 +46,7 @@ their own qualification; the v0.3.2 rollback baseline remains available.
 | Metadata | Resumable ClickHouse import, complete source JSON, identifiers and reference edges | Missing source fields remain missing; raw input is preserved |
 | Optional search | Earth example, Manticore build/validation/publication, entity catalogs | Only published scopes and fields are searchable; Earth is an example, not a discipline restriction |
 | API and CLI | DOI/ID lookup, lexical text, supported combined filters and relation expansion | Supported routes are the contract; full official API parity is not promised |
-| Web | Compact search, common/advanced filters, reset and active-condition hints, selected-result/export counts, desktop/mobile details | Preprints remain separate records; source coverage is explicit |
+| Web | Modular native ES-Module workspace: active filter chips, entity autocomplete, inline abstracts, citation copy bar, SVG trend chart, OA/PDF links, Author Workspace, and Batch/Match/Basket/Metrics drawer | Preprints remain separate records; source coverage is explicit |
 | Exports | JSONL.gz/CSV/DOI/ID, pinned jobs, cancel/resume and downloads through API/CLI/web | No automatic PDF downloads or full reference-target export |
 | Operations | Native Linux x86_64/ARM64 packages, workspace ownership, persistent artifacts, explicit checks and rollback guidance | Source/package, data publication and service upgrades are separate |
 

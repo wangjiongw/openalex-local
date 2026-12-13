@@ -1,19 +1,19 @@
-# v0.8.1 范围与运维
+# v0.8.2 范围与运维
 
-## v0.8.1 维护基线
+## v0.8.2 维护基线
 
-v0.8.1 零重建复用既有元数据、Manticore 索引和版本关系 release，重点加固配置与进程运维
-（`disk_emergency_stop_engines: false`、全模式 `workspace.claim()`、`api`/`export-worker`/
-`monitor` 有界退避自愈、`version_drift` 漂移检测、`RLIMIT_NOFILE` 检查、Manticore 日志轮转、
-`oa config audit`、`oa state prune`、`oa index`），并加入面向高并发 Agent 的热点缓存、
-`manticore_broad_threads`、`per_worker_concurrency` 与 `GET /metrics`。见[发布说明](releases/v0.8.1.zh-CN.md)。
+v0.8.2 零重建复用既有元数据、Manticore 索引和版本关系 release。在 v0.8.1 配置运维与 Agent 高并发
+加固（`disk_emergency_stop_engines: false`、全模式 `workspace.claim()`、无状态服务有界自愈、
+`version_drift` 与 `RLIMIT_NOFILE` 检查、Manticore 日志轮转、热点缓存、`per_worker_concurrency`、
+`GET /metrics`）之上，将内置 Web UI 全面升级为原生 ES Module 科研检索与分析工作台（批量查询、书目匹配、
+收藏与历史、实时指标监控、引用复制栏、SVG 年度被引趋势图与学者工作区）。见[发布说明](releases/v0.8.2.zh-CN.md)。
 
 原地升级软件包时，请同步重启 **`monitor`**、**`export-worker`** 与 **`api`**，确保常驻无状态服务
 版本一致且 `version_drift` 为空。下文早期里程碑保留为交付历史。
 
 [English](RELEASE.md) · [文档导航](INDEX.zh-CN.md)
 
-Git 标签为 `v0.8.1`，包／API 版本为 `0.8.1`（PEP 440）。
+Git 标签为 `v0.8.2`，包／API 版本为 `0.8.2`（PEP 440）。
 这是既有工具链的 GitHub 稳定版本，不是一份新的生产数据集。
 已有数据需单独检查兼容性并受控发布，发布源码不会自动升级其他部署。
 

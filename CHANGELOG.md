@@ -2,10 +2,11 @@
 
 [中文](CHANGELOG.zh-CN.md) · [Documentation](docs/INDEX.md)
 
-## Version Comparison (`v0.1.0` → `v0.8.1`)
+## Version Comparison (`v0.1.0` → `v0.8.2`)
 
 | Version | Milestone Focus | Data / Index Scope | Version Merging & Citations | Key API / Retrieval Highlights |
 | --- | --- | --- | --- | --- |
+| **v0.8.2** | Scholarly Web UI & Research Workbench upgrade | Reuses v0.8.0/v0.8.1 metadata, Manticore & derived tables (zero rebuild) | Citation copy bar, pure-SVG `counts_by_year` sparkline, on-demand `/citation-counts`, Author Workspace Top-10 folding | Native ES Modules (`app.js`/`ui_format.js`/`ui_state.js`/`ui_tools.js`), active filter chips, rich entity autocomplete, inline abstract preview, Batch Lookup / Reference Matcher / Basket & History / `/metrics` Workbench drawer |
 | **v0.8.1** | Ops hardening, Agent concurrency & v0.8 polish | Reuses v0.8.0 metadata, Manticore & derived tables (zero rebuild) | Export virtual enrichment, Web UI folding/`scope=group`/diagnostics | `cached_config` + manifest/LRU hot cache, configurable `manticore_broad_threads`, `per_worker_concurrency`, `GET /metrics`, safe `disk-emergency`, stateless auto-restart, `oa index`/`oa config audit`/`oa state prune` |
 | **v0.8.0** | Search folding & full-corpus author fast path | 492M `author_works_index` + 76.85M unified `work_dedup_citations` + 2.23M `work_group_rank` | `search_folding=true`, global author folding, `group_cited_by_groups:desc` sort, unified citing-group dedup | Eliminates cross-disciplinary 504 timeouts (`<0.3s`), eliminates Top-N preprint truncation & 20% citation inversion |
 | **v0.7.x** (`0.7.0`–`0.7.3`) | Derived version-group metrics & batch ergonomics | Materialized `group_metrics` (1.11M groups), `author_works_index`, `work_dedup_citations` | Exact edge-deduplicated `group_cited_by_count` / `group_cited_by_groups`, refined `preferred_openalex_id`, `scope=group` | `POST /v1/authors/batch`, `/v1/authors` `institution`/`country`/`affiliation_search`, standalone `title_equal` fix, `select=version_group_summary,citation_counts_summary,doi_conflict,preprint_warning` |
@@ -16,6 +17,14 @@
 | **v0.1.0–v0.2.0rc1** | Local OpenAlex snapshot baseline & community split | ClickHouse metadata + reference edges + optional Manticore | None | Core `/v1/*` and official-style routes, MIT community layout, Linux x86_64/ARM64 native engines |
 
 ---
+
+## v0.8.2 (2026-12-13)
+
+- **Web UI architecture & scholarly retrieval upgrade** (zero external CDNs, zero Node build chain, strict CSP):
+  - Refactor monolithic static JS/CSS into native ES Modules (`app.js`, `ui_format.js`, `ui_state.js`, `ui_tools.js`) and modular `app.css`.
+  - Compact single-row sticky masthead, removable Active Filter Chips, rich disambiguated autocomplete popovers for Author/Institution/Topic/Source, result-card keyword `<mark>` highlights, inline abstract expand, instant DOI/BibTeX copy, loading skeletons, query latency display, and `/` shortcut.
+  - Detail reading pane adds multi-hop breadcrumb back button, one-click BibTeX/APA/RIS/DOI/ID Citation Copy Bar, pure-SVG `counts_by_year` sparkline + on-demand `/citation-counts` check, structured OA/PDF locations card, and Author Workspace (KPIs, `metadata`-scope link, on-demand Top-10 representative works).
+  - Add Research Workbench drawer integrating Batch Lookup (`POST /v1/works/batch`, `POST /v1/authors/batch`), Reference Matcher (`POST /v1/references/match`), `localStorage` Search History & Saved Basket, and live System Monitor (`/status`, `/capabilities`, `/metrics?format=json`).
 
 ## v0.8.1 (2026-12-13)
 

@@ -2,10 +2,11 @@
 
 [English](CHANGELOG.md) · [文档导航](docs/INDEX.zh-CN.md)
 
-## 版本演进与核心差异总览（`v0.1.0` → `v0.8.1`）
+## 版本演进与核心差异总览（`v0.1.0` → `v0.8.2`）
 
 | 版本 | 里程碑定位 | 数据与索引范围 | 版本合并与引用处理 | 核心接口与检索特点 |
 | --- | --- | --- | --- | --- |
+| **v0.8.2** | Web 科研检索与分析工作台专项升级 | 完全复用 v0.8.0/v0.8.1 元数据、索引与衍生表（零重建） | 一键引用复制栏、纯 SVG `counts_by_year` 趋势图、按需 `/citation-counts` 核验、学者工作区 Top 10 折叠代表作 | 原生 ES Module 模块化（`app.js`/`ui_format.js`/`ui_state.js`/`ui_tools.js`）、已选条件胶囊标签、实体消歧浮层、内联摘要预览、批量查询／书目匹配／收藏历史／`/metrics` 监控工作台 |
 | **v0.8.1** | 配置运维加固、Agent 高并发优化与 v0.8 收口 | 完全复用 v0.8.0 元数据、索引与衍生表（零重建） | 导出虚拟字段增强、Web UI 折叠/`scope=group`/诊断徽标 | 配置/Manifest/热点 LRU 缓存、`manticore_broad_threads` 可调、`per_worker_concurrency`、`GET /metrics`、读写分级保护、无状态自愈、`oa index`/`oa config audit`/`oa state prune` |
 | **v0.8.0** | 检索层版本折叠与全库作者高速路由 | 4.92 亿 `author_works_index` + 7,685 万统一 `work_dedup_citations` + 223 万 `work_group_rank` | `search_folding=true`、作者全局折叠、按 `group_cited_by_groups:desc` 排序、全地学统一施引去重 | 根治跨学科全库作者 504（`<0.3s`）、消除高被引预印本 Top-N 截断与 20% 口径倒挂 |
 | **v0.7.x** (`0.7.0`–`0.7.3`) | 衍生版本组指标与批量检索增强 | 物化 `group_metrics`（110.7 万组）、`author_works_index`、`work_dedup_citations` | 边级精确去重 `group_cited_by_count` / `group_cited_by_groups`、代表版本选优纠偏、`scope=group` | `POST /v1/authors/batch`、`/v1/authors` `institution`/`country`/`affiliation_search`、独立 `title_equal` 提速、`select` 支持 `version_group_summary`/`citation_counts_summary`/`doi_conflict`/`preprint_warning` |
@@ -16,6 +17,14 @@
 | **v0.1.0–v0.2.0rc1** | 本地 OpenAlex 快照基线与社区化拆分 | ClickHouse 全量元数据 + 引用边 + 可选 Manticore | 无 | 核心 `/v1/*` 与官方风格路由、MIT 社区架构、Linux x86_64/ARM64 原生引擎 |
 
 ---
+
+## v0.8.2（2026-12-13）
+
+- **Web 界面架构与科研工作台专项升级**（零外网 CDN、零 Node 构建链、严格 CSP 合规）：
+  - 将单行压缩静态脚本重构为原生 ES Module（`app.js`、`ui_format.js`、`ui_state.js`、`ui_tools.js`）与模块化 `app.css`。
+  - 紧凑单行吸顶顶栏、可单独移除的已启用筛选条件标签、作者／机构／Topic／期刊自定义消歧候选浮层、结果卡片关键词 `<mark>` 高亮、内联摘要展开、一键复制 DOI／BibTeX、骨架屏、耗时显示与 `/` 快捷键。
+  - 详情阅读区新增跨实体浏览面包屑返回、BibTeX／APA／RIS／DOI／ID 一键引用复制栏、纯 SVG `counts_by_year` 年度被引趋势图与按需 `/citation-counts` 本地实时核验、结构化开放获取／PDF 链接卡片，以及学者工作区（KPI、全库 `metadata` 入口与按需加载 Top 10 代表作）。
+  - 新增科研工作台抽屉：集成批量标识查询（`POST /v1/works/batch` 与 `/v1/authors/batch`）、参考文献书目匹配（`POST /v1/references/match`）、`localStorage` 收藏夹与检索历史，以及 `/status` + `/capabilities` + `/metrics?format=json` 实时服务监控面板。
 
 ## v0.8.1（2026-12-13）
 
