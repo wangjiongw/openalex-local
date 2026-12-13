@@ -2,17 +2,24 @@
 
 接口参数、响应字段与可运行示例见 [API 使用手册](API-REFERENCE.zh-CN.md)。
 
-## v0.6.0 稳定版约定
+## v0.8.1 稳定版约定
 
-v0.6.0 复用已发布元数据、文本索引和已验收关系版本。部署中已有 Manticore
-文献索引时，`/works` 默认查询已发布索引范围，包括作者和年份过滤；响应明确
-范围，不表示全学科文本覆盖。`/v1/works` 保留索引查询语义。仅含精确标识符的
+v0.8.1 保持 v0.6.0 范围契约不变，并补充了可选衍生表能力（全库 `author_works_index`、
+统一施引去重 `work_dedup_citations`、`group_metrics` / `work_group_rank`）、`/works`
+与 `/v1/works` 的可选 `fold_versions=true` 与 `sort=group_cited_by_groups:desc|asc`、
+`scope=group` 引文/参考文献查询、`POST /v1/authors/batch`、作者 `institution`/`country`/
+`affiliation_search` 过滤、查询与导出通用的虚拟 `select` 字段（`version_group_summary`、
+`citation_counts_summary`、`doi_conflict`、`preprint_warning`）、`GET /metrics` 以及
+面向高并发 Agent 的热点缓存与线程调优能力。
+
+部署中已有 Manticore 文献索引时，`/works` 默认查询已发布索引范围，包括作者和年份过滤；
+响应明确范围，不表示全学科文本覆盖。`/v1/works` 保留索引查询语义。仅含精确标识符的
 过滤、DOI/ID 详情仍覆盖全部已导入元数据。仅元数据部署保留元数据列表查询。
 
-全量元数据过滤、分组或抽样请显式使用 `/works?search_scope=metadata`。
-此模式不接受文本搜索，宽泛 JSON 扫描仍可能达到原有执行时限。索引不支持的
-条件明确报错，不自动切换范围。查询导出使用相同范围判定；已有导出计划和
-有效历史游标保持原先固定的语义。
+全量元数据过滤、分组或抽样请显式使用 `/works?search_scope=metadata`。物化
+`author_works_index` 后，正向作者/ORCID 过滤在查询和元数据导出中均自动走高速路径。
+索引不支持的条件明确报错，不自动切换范围。查询导出保留记录级稳定 ID 顺序（显式拒绝
+`fold_versions=true`），并兼容已有导出计划与有效历史游标。
 
 大规模版本处理使用受限关联集合统计和可落盘的反连接选样。自动审核保留
 SQLite 持久化断点、内存保护和原有决策规则。已验收 rc10 关系版本通过精确

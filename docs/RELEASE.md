@@ -1,19 +1,21 @@
-# v0.6.0 scope and operations
+# v0.8.1 scope and operations
 
-## v0.6.0 maintenance baseline
+## v0.8.1 maintenance baseline
 
-Published indexes are the default work-list scope. Explicit `search_scope=metadata`
-retains full imported predicates; exact identifier lookups retain imported coverage.
-Query exports use the same decision. See [coverage and migration](API-COVERAGE.md)
-and the [release notes](releases/v0.6.0.md).
+v0.8.1 reuses published metadata, text indexes, and validated relationship releases without
+rebuild. It hardens supervision (`disk_emergency_stop_engines: false`, all-profile
+`workspace.claim()`, bounded auto-restart for `api`/`export-worker`/`monitor`, `version_drift`
+checks, `RLIMIT_NOFILE` checks, Manticore log rotation, `oa config audit`, `oa state prune`,
+`oa index`) and adds Agent-ready hot caching, configurable broad-query threads,
+`per_worker_concurrency`, and `GET /metrics`. See [v0.8.1 release notes](releases/v0.8.1.md).
 
-Bounded SQL processing and rc10 read compatibility are delivered. Existing indexes
-and qualified relationships are reused; software deployment and data publication
-remain separate. Earlier milestone sections below describe delivery history.
+When upgrading software in place, restart **`monitor`**, **`export-worker`**, and **`api`**
+together so all stateless services run the same version and `version_drift` stays empty.
+Earlier milestone sections below describe delivery history.
 
 [中文](RELEASE.zh-CN.md) · [Documentation](INDEX.md)
 
-Git tag: `v0.6.0`. Package/API version: `0.6.0` (PEP 440). This is a
+Git tag: `v0.8.1`. Package/API version: `0.8.1` (PEP 440). This is a
 GitHub stable release of the existing toolchain, not a new production dataset.
 Existing data requires explicit compatibility checks and controlled publication; publishing source does not automatically upgrade other installations.
 
@@ -44,7 +46,9 @@ See the optional [arXiv workflow](ARXIV.md) for Kaggle input, independent source
 | Catalog expansion | `catalogs build/status/stop/validate/publish` |
 | Result exports | `export create/list/status/cancel/resume`; `start export-worker` |
 | Existing-data checks | `adopt`, `verify`, `restore` (search restore uses the existing metadata server read-only) |
-| Service operations | `start/stop/restart clickhouse`, `manticore`, `api` or `export-worker`; `status`, `logs`, `doctor` |
+| Derived indexes | `index {author-works,group-metrics,dedup-citations,group-rank} {build,status}` |
+| Config & state hygiene | `config audit`, `state prune [--apply]` |
+| Service operations | `start/stop/restart clickhouse`, `manticore`, `api`, `monitor` or `export-worker`; `status`, `logs`, `doctor` |
 
 Use `oa --workspace /absolute/workspace` before the command. Working examples
 and required arguments are in [QUICKSTART](QUICKSTART.md), and `oa COMMAND --help`

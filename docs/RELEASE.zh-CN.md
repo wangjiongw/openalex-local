@@ -1,17 +1,19 @@
-# v0.6.0 范围与运维
+# v0.8.1 范围与运维
 
-## v0.6.0 维护基线
+## v0.8.1 维护基线
 
-文献列表默认使用已发布索引；显式 `search_scope=metadata` 保留全量元数据条件，
-精确标识符查询仍覆盖已导入记录。查询导出采用相同判定。见[覆盖与迁移说明](API-COVERAGE.zh-CN.md)
-和[发布说明](releases/v0.6.0.zh-CN.md)。
+v0.8.1 零重建复用既有元数据、Manticore 索引和版本关系 release，重点加固配置与进程运维
+（`disk_emergency_stop_engines: false`、全模式 `workspace.claim()`、`api`/`export-worker`/
+`monitor` 有界退避自愈、`version_drift` 漂移检测、`RLIMIT_NOFILE` 检查、Manticore 日志轮转、
+`oa config audit`、`oa state prune`、`oa index`），并加入面向高并发 Agent 的热点缓存、
+`manticore_broad_threads`、`per_worker_concurrency` 与 `GET /metrics`。见[发布说明](releases/v0.8.1.zh-CN.md)。
 
-有界 SQL 处理和 rc10 读取兼容已经实现，复用现有索引及已验收关联数据；
-软件部署与数据发布仍是独立操作。下文早期里程碑保留为交付历史。
+原地升级软件包时，请同步重启 **`monitor`**、**`export-worker`** 与 **`api`**，确保常驻无状态服务
+版本一致且 `version_drift` 为空。下文早期里程碑保留为交付历史。
 
 [English](RELEASE.md) · [文档导航](INDEX.zh-CN.md)
 
-Git 标签为 `v0.6.0`，包／API 版本为 `0.6.0`（PEP 440）。
+Git 标签为 `v0.8.1`，包／API 版本为 `0.8.1`（PEP 440）。
 这是既有工具链的 GitHub 稳定版本，不是一份新的生产数据集。
 已有数据需单独检查兼容性并受控发布，发布源码不会自动升级其他部署。
 
@@ -38,7 +40,9 @@ Git 标签为 `v0.6.0`，包／API 版本为 `0.6.0`（PEP 440）。
 | 目录扩建 | `catalogs build/status/stop/validate/publish` |
 | 结果导出 | `export create/list/status/cancel/resume`；`start export-worker` |
 | 已有数据检查 | `adopt`、`verify`、`restore`（搜索恢复只读使用已有元数据服务） |
-| 服务运维 | `start/stop/restart clickhouse`、`manticore`、`api` 或 `export-worker`；`status`、`logs`、`doctor` |
+| 衍生表索引 | `index {author-works,group-metrics,dedup-citations,group-rank} {build,status}` |
+| 配置与状态治理 | `config audit`、`state prune [--apply]` |
+| 服务运维 | `start/stop/restart clickhouse`、`manticore`、`api`、`monitor` 或 `export-worker`；`status`、`logs`、`doctor` |
 
 在命令前加 `oa --workspace /absolute/workspace`。示例与必需参数见[部署指南](QUICKSTART.zh-CN.md)，
 具体语法由 `oa COMMAND --help` 展示。

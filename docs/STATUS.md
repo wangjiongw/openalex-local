@@ -1,19 +1,22 @@
 # Current project status
 
-## v0.8.0 maintenance baseline
+## v0.8.1 maintenance baseline
 
-v0.8.0 builds on v0.6.0/v0.7.0 with full-corpus `author_works_index` for fast
-`search_scope=metadata` author queries, unified citing-group deduplicated citations
-(`work_dedup_citations`), derived version-group metrics (`group_metrics`, `work_group_rank`),
-optional `fold_versions=true` and `sort=group_cited_by_groups:desc` on `/works` and
-`/v1/works`, `POST /v1/authors/batch`, author `institution`/`country`/`affiliation_search`
-filters, standalone `title_equal` lexical prefiltering, and local `doi_conflict` /
-`preprint_warning` diagnostics. See [CHANGELOG](../CHANGELOG.md) and the
-[v0.8.0 release notes](releases/v0.8.0.md).
+v0.8.1 builds on v0.8.0 (full-corpus `author_works_index`, unified `work_dedup_citations`,
+`group_metrics` / `work_group_rank`, `fold_versions=true`, `POST /v1/authors/batch`,
+author `institution`/`country`/`affiliation_search` filters, `doi_conflict`/`preprint_warning`)
+with operational hardening, Agent-ready concurrency controls and end-to-end polish:
+safe `disk-emergency` writer-only protection (`disk_emergency_stop_engines: false`),
+all-profile `workspace.claim()`, bounded auto-restart for stateless services,
+`cached_config()` / manifest / immutable LRU hot caches, configurable `manticore_broad_threads`,
+explicit `per_worker_concurrency`, `GET /metrics` (Prometheus/JSON), export virtual-field
+enrichment & `author_works_index` acceleration, Web UI v0.8 controls, and `oa index` /
+`oa config audit` / `oa state prune` CLI commands. See [CHANGELOG](../CHANGELOG.md) and
+the [v0.8.1 release notes](releases/v0.8.1.md).
 
 [中文](STATUS.zh-CN.md) · [Documentation](INDEX.md)
 
-**Stable baseline: v0.8.0.** Existing metadata, Manticore indexes, and relationship
+**Stable baseline: v0.8.1.** Existing metadata, Manticore indexes, and relationship
 releases are reused without rebuild; software deployment and data publication remain
 separate. Earlier milestone sections below describe delivery history.
 

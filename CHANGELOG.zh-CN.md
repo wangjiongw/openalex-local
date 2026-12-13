@@ -2,10 +2,11 @@
 
 [English](CHANGELOG.md) · [文档导航](docs/INDEX.zh-CN.md)
 
-## 版本演进与核心差异总览（`v0.1.0` → `v0.8.0`）
+## 版本演进与核心差异总览（`v0.1.0` → `v0.8.1`）
 
 | 版本 | 里程碑定位 | 数据与索引范围 | 版本合并与引用处理 | 核心接口与检索特点 |
 | --- | --- | --- | --- | --- |
+| **v0.8.1** | 配置运维加固、Agent 高并发优化与 v0.8 收口 | 完全复用 v0.8.0 元数据、索引与衍生表（零重建） | 导出虚拟字段增强、Web UI 折叠/`scope=group`/诊断徽标 | 配置/Manifest/热点 LRU 缓存、`manticore_broad_threads` 可调、`per_worker_concurrency`、`GET /metrics`、读写分级保护、无状态自愈、`oa index`/`oa config audit`/`oa state prune` |
 | **v0.8.0** | 检索层版本折叠与全库作者高速路由 | 4.92 亿 `author_works_index` + 7,685 万统一 `work_dedup_citations` + 223 万 `work_group_rank` | `search_folding=true`、作者全局折叠、按 `group_cited_by_groups:desc` 排序、全地学统一施引去重 | 根治跨学科全库作者 504（`<0.3s`）、消除高被引预印本 Top-N 截断与 20% 口径倒挂 |
 | **v0.7.x** (`0.7.0`–`0.7.3`) | 衍生版本组指标与批量检索增强 | 物化 `group_metrics`（110.7 万组）、`author_works_index`、`work_dedup_citations` | 边级精确去重 `group_cited_by_count` / `group_cited_by_groups`、代表版本选优纠偏、`scope=group` | `POST /v1/authors/batch`、`/v1/authors` `institution`/`country`/`affiliation_search`、独立 `title_equal` 提速、`select` 支持 `version_group_summary`/`citation_counts_summary`/`doi_conflict`/`preprint_warning` |
 | **v0.6.0** | 稳定本地检索与有界全地学版本匹配 | 4.92 亿元数据 + 7,685 万地学 Manticore + 265 万 arXiv + 全地学 `b017` 版本组 | 保守自动匹配（`automatic-bibliographic-v1`），保持单条记录计数（`search_folding=false`） | `/works` 默认走已发布索引、显式 `search_scope=metadata`、可落盘 ANTI JOIN 选样、arXiv 行号回读校验 |
@@ -15,6 +16,22 @@
 | **v0.1.0–v0.2.0rc1** | 本地 OpenAlex 快照基线与社区化拆分 | ClickHouse 全量元数据 + 引用边 + 可选 Manticore | 无 | 核心 `/v1/*` 与官方风格路由、MIT 社区架构、Linux x86_64/ARM64 原生引擎 |
 
 ---
+
+## v0.8.1（2026-12-13）
+
+- **服务配置治理与运维管理加固**：
+  - `disk-emergency` 默认仅停止后台写任务与导出 worker 并写入 `var/run/resource-alerts.json`，绝不自动停在线 ClickHouse/Manticore/API（`disk_emergency_stop_engines: false`）。
+  - 全 profile 强制 `workspace.claim()` 防脑裂；状态文件记录 `app_version` 实现 `version_drift` 检查；`cpu_affinity` 与可用核集动态求交集安全降级。
+  - 无状态服务（`api`、`export-worker`、`monitor`）支持有界退避自愈，有状态引擎与批处理任务坚持失败即停。
+  - `manticore_runtime.py` 默认关闭 `query_log` 并加 `SIGUSR1` 日志轮转（`manticore_engine.py` 逐字节不变）；`diagnostics.py` 改采 Manticore 指标；ClickHouse 缓存/读内存参数及 `monitor` 扫盘间隔开放配置。
+  - CLI 新增 `oa index {author-works,group-metrics,dedup-citations,group-rank} {build,status}`、`oa config audit`、`oa state prune [--apply]`，并在 `oa doctor` 增加 `RLIMIT_NOFILE` 与版本漂移检查。
+- **Agent 高并发优化与可观测性**：
+  - 新增线程安全 `cached_config()`、2 秒 Manifest 缓存及有界不可变热点 LRU（详情、DOI/ORCID 解析、引用计数与版本群）。
+  - 开放 `manticore_broad_threads` / `manticore_authorship_threads` 配置及显式 `per_worker_concurrency` 软过载护栏（`429 Retry-After: 1`）。
+  - 新增零依赖 `GET /metrics`（Prometheus + JSON）与 `SLOW_REQUEST` 慢查询日志。
+- **v0.8 端到端收口**：
+  - 修复 `exports.py` 虚拟 `select`/CSV 列增强与 `metadata` 作者导出 `author_works_index` 快路径，明确 `fold_versions` 导出契约。
+  - Web UI 接入 `search_scope=metadata`、`fold_versions`、`group_cited_by_groups:desc`、去重/诊断徽标、详情页 `scope=record|group` 切换及作者 `country`/`affiliation_search` 筛选。
 
 ## v0.8.0（2026-12-09）
 

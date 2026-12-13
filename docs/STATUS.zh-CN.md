@@ -1,17 +1,19 @@
 # 项目当前状态
 
-## v0.8.0 维护基线
+## v0.8.1 维护基线
 
-v0.8.0 在 v0.6.0/v0.7.0 基础上补齐了全库 `author_works_index`（`search_scope=metadata`
-跨学科作者毫秒级查询）、全地学统一施引去重引用（`work_dedup_citations`）、衍生版本组指标
-（`group_metrics` / `work_group_rank`）、`/works` 与 `/v1/works` 的可选 `fold_versions=true`
-及按组被引排序（`search_folding=true`）、`POST /v1/authors/batch`、作者 `institution`/`country`/`affiliation_search`
-过滤、独立 `title_equal` 词法预过滤以及 `doi_conflict`/`preprint_warning` 本地诊断。
-详见[变更记录](../CHANGELOG.zh-CN.md)与 [v0.8.0 发布说明](releases/v0.8.0.zh-CN.md)。
+v0.8.1 在 v0.8.0（全库 `author_works_index`、全地学统一 `work_dedup_citations`、
+`group_metrics` / `work_group_rank`、`fold_versions=true`、`POST /v1/authors/batch`、
+作者 `institution`/`country`/`affiliation_search` 过滤及 `doi_conflict`/`preprint_warning`）
+基础上，完成运维与高并发加固及端到端收口：读写分级磁盘保护（`disk_emergency_stop_engines: false`）、
+全模式 `workspace.claim()`、无状态服务有界退避自愈、配置/Manifest/不可变热点 LRU 缓存、
+可配置 `manticore_broad_threads`、显式 `per_worker_concurrency`、`GET /metrics`（Prometheus/JSON）、
+导出虚拟字段增强与 `author_works_index` 加速、Web UI 全量接线以及 `oa index` / `oa config audit` /
+`oa state prune` CLI。详见[变更记录](../CHANGELOG.zh-CN.md)与 [v0.8.1 发布说明](releases/v0.8.1.zh-CN.md)。
 
 [English](STATUS.md) · [文档导航](INDEX.zh-CN.md)
 
-**稳定基线：v0.8.0。** 完全复用既有元数据、Manticore 索引与版本关系 release，无需重建；
+**稳定基线：v0.8.1。** 完全复用既有元数据、Manticore 索引与版本关系 release，无需重建；
 软件发布、数据物化与服务升级仍分别验收。下文早期里程碑保留为交付历史。
 
 ## v0.6.0 基线历史

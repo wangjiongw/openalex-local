@@ -2,7 +2,7 @@
 
 [English](API-REFERENCE.md) · [文档导航](INDEX.zh-CN.md)
 
-适用版本：v0.6.0。接口核对日期：2026-12-07。公共接口契约与本地部署证据分开维护。
+适用版本：v0.8.1。接口核对日期：2026-12-13。公共接口契约与本地部署证据分开维护。
 
 ## 目录
 
@@ -25,7 +25,7 @@
 
 ## 1. 接入与接口选择
 
-本手册说明 **v0.6.0** HTTP 接口。各部署独立发布元数据、索引及可选来源，使用前通过 `/readyz` 和 `/capabilities` 确认可用性。本文应用示例优先使用 `/v1`；`/{entity}` 提供官方风格接口的已实现子集，并非完整复刻官方 API。
+本手册说明 **v0.8.1** HTTP 接口。各部署独立发布元数据、索引及可选来源，使用前通过 `/readyz` 和 `/capabilities` 确认可用性。本文应用示例优先使用 `/v1`；`/{entity}` 提供官方风格接口的已实现子集，并非完整复刻官方 API。
 
 将 `BASE_URL` 设为服务地址，末尾不加 `/`。`127.0.0.1` 指向调用者自身的网络空间；其他 Pod 必须使用**服务所在 Pod 可达的 IP 或 DNS 名称**。所有应用请求走 API 的 HTTP 端口，无需直接访问 ClickHouse 或 Manticore。
 
@@ -38,6 +38,7 @@
 | `/openapi.json` | 机器可读的路由和 Schema |
 | `/healthz`、`/readyz` | 进程健康与后端就绪状态 |
 | `/capabilities`、`/status` | 查询能力、覆盖范围和运行状态 |
+| `/metrics` | 单 Worker 的 Prometheus（`text/plain`）或 JSON（`?format=json`）延迟、错误、过载与缓存命中指标 |
 
 部分参数在运行时动态解析，OpenAPI 没有完整列出，应结合本手册和 `/capabilities` 阅读。
 
@@ -83,17 +84,18 @@ curl -fsSG "$BASE_URL/v1/works" \
 
 | Method | Route | Parameters / body |
 | --- | --- | --- |
-| GET | `/healthz`, `/readyz`, `/status`, `/capabilities` | — |
-| GET | `/v1/{entity}` | search/filter/paging (section 4) |
+| GET | `/healthz`, `/readyz`, `/status`, `/capabilities`, `/metrics` | `/metrics` 可选 `format=prometheus\|json` |
+| GET | `/v1/{entity}` | search/filter/paging/folding（第 4 节） |
 | GET | `/v1/{entity}/{identifier}` | `select` |
 | GET | `/v1/works/lookup` | `identifier`, `scheme=doi`, `select` |
 | GET | `/v1/{entity}/lookup` | `identifier`, `scheme=openalex`, `select` |
-| POST | `/v1/works/batch` | `{"identifiers":[...]}`; query `select` |
+| POST | `/v1/works/batch` | `{"identifiers":[...]}`; query `select`（支持虚拟诊断/指标字段） |
+| POST | `/v1/authors/batch` | `{"identifiers":[...]}`（1–100 个 Author ID 或 ORCID）；query `select` |
 | GET | `/v1/works/classification` | `identifier`, optional `scheme` |
-| GET | `/v1/works/{work_id}/references` | `per_page`, `cursor`, `select` |
-| GET | `/v1/works/{work_id}/citations` | `per_page`, `cursor`, `select` |
+| GET | `/v1/works/{work_id}/references` | `per_page`, `cursor`, `select`, `scope=record\|group` |
+| GET | `/v1/works/{work_id}/citations` | `per_page`, `cursor`, `select`, `scope=record\|group` |
 | GET | `/v1/works/{work_id}/related-works` | `select` |
-| GET | `/v1/works/{work_id}/citation-counts` | — |
+| GET | `/v1/works/{work_id}/citation-counts` | `scope=record\|group` |
 | POST | `/v1/references/match` | `{"references":[...]}`; query `search_scope` |
 | GET | `/v1/works/{work_id}/version-group` | — |
 | GET | `/v1/works/{work_id}/version-candidates` | `relationship_release`, `cursor`, `per_page` |
@@ -125,7 +127,9 @@ curl -fsSG "$BASE_URL/v1/works" \
 | `filter` | 空；最多 8,000 字符 | 下述本地过滤语法 |
 | `corpus` | `all` | `core` 表示 `is_xpac=false`，不包含 null |
 | `sort` | 有文本／作者搜索时相关度降序，否则 ID 升序 | 逗号分隔的 `field:asc`／`field:desc` |
-| `select` | 全部源字段 | 逗号分隔的**顶层**字段；所选缺失字段返回 null |
+| `select` | 全部源字段 | 逗号分隔的**顶层**字段（文献还支持虚拟字段 `version_group_summary`、`citation_counts_summary`、`doi_conflict`、`preprint_warning`）；所选缺失字段返回 null |
+| `fold_versions` | `false` | 可选文献参数（`true`/`false`）；在 `search_folding` 就绪时折叠已确认版本组重复成员（作者查询全局精确折叠，文本检索有界窗口折叠） |
+| `affiliation_search` | 空 | 可选 `/v1/authors` 参数；通过已发布机构目录按机构名称/别名筛选作者（`/v1/authors` 的 `filter` 同时支持 `institution:I…` 与 `country:XX`） |
 | `page` | 1；≥1 | 前 10,000 条内的页码分页 |
 | `per_page` | 25；1–100 | 每页数量 |
 | `cursor` | 未设 | 不透明续页标记；其他参数保持一致 |
@@ -136,7 +140,7 @@ curl -fsSG "$BASE_URL/v1/works" \
 
 独立的 `title_equal` 条件在大型索引上可能很慢。已知完整标题时，可同时传入有区分度的 `search` 和 `search_field=title` 缩小候选，并保留 `title_equal` 作相等判定。
 
-排序词汇为 `relevance`、`id`、`year`、`cited_by_count`、`works_count`、`date`，具体取决于实体与引擎；当前 Manticore 路径不支持日期排序，文献时间排序可用 `year:desc`。被引计数是快照值，不是当前线上实时指标。
+排序词汇为 `relevance`、`id`、`year`、`cited_by_count`、`works_count`、`date`，物化衍生版本组指标后文献还支持 `group_cited_by_groups`、`group_cited_by_count` 与 `dedup_cited_by_groups`，具体取决于实体与引擎；当前 Manticore 路径不支持日期排序，文献时间排序可用 `year:desc`。被引计数是快照值，不是当前线上实时指标。
 
 过滤语法：逗号表示 AND；`|` 表示同字段 OR（最多 100 个备选值）；`!` 表示 NOT；数值／日期支持 `low..high`、`>=value`、`<value`；`null`／`!null` 表示缺失／存在。布尔值使用小写 `true`／`false`。对参数进行 URL 编码，不直接拼接未经转义的用户输入。
 
@@ -332,7 +336,7 @@ curl -fsSG "$BASE_URL/v1/arxiv/works" \
 
 `POST /v1/exports` 返回 HTTP 202 和包含 `id` 的任务状态。`query` 与 `identifiers` **必须且只能提供一个**。可选 `source` 默认 `openalex`，arXiv 查询／清单使用 `arxiv`。格式支持 `jsonl.gz`（默认）、`csv`、`doi.txt`、`ids.txt`，不可重复。顶层可选 `select` 是逗号分隔字段字符串，`csv_fields` 是无重复列名数组。
 
-OpenAlex 查询路由为 `/v1/works` 或 `/works`；arXiv 为 `/v1/arxiv/works` 且 `source=arxiv`。查询导出**全部匹配记录**，并非当前页。params 不接受 page/per_page/cursor、分组、sample/seed 或凭据。参数值应使用支持的标量形式（OpenAlex 为字符串／整数，通用示例推荐字符串）。导出与列表采用相同范围判定，并固定 generation/build/source。输出按稳定 ID 排序，不保留相关度排名顺序。
+OpenAlex 查询路由为 `/v1/works` 或 `/works`；arXiv 为 `/v1/arxiv/works` 且 `source=arxiv`。查询导出**全部匹配记录**，并非当前页。params 不接受 page/per_page/cursor、分组、sample/seed、`fold_versions=true` 或凭据。参数值应使用支持的标量形式（OpenAlex 为字符串／整数，通用示例推荐字符串）。导出与列表采用相同范围判定（`search_scope=metadata` 作者导出自动复用 `author_works_index` 高速路径），并固定 generation/build/source。输出按稳定 ID 排序，不保留相关度排名顺序。所选虚拟 `select` 字段（`version_group_summary`、`citation_counts_summary`、`doi_conflict`、`preprint_warning`）与衍生 CSV 列（`dedup_cited_by_groups`、`group_cited_by_groups`、`version_group_state`）在导出时自动批量增强。
 
 清单导出接受 DOI／文献 ID（OpenAlex 每项最多 2,000 字符）；`source=arxiv` 接受 arXiv 标识符（最多 100,000 项）。所有 HTTP POST 请求体上限为 1 MiB，大清单应按序列化大小拆分；并不保证单次 OpenAlex 请求能装下 100,000 项。无效、歧义和缺失输入会报告，不自动选候选。重复输入不代表重复输出记录。
 

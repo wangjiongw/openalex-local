@@ -2,10 +2,11 @@
 
 [中文](CHANGELOG.zh-CN.md) · [Documentation](docs/INDEX.md)
 
-## Version Comparison (`v0.1.0` → `v0.8.0`)
+## Version Comparison (`v0.1.0` → `v0.8.1`)
 
 | Version | Milestone Focus | Data / Index Scope | Version Merging & Citations | Key API / Retrieval Highlights |
 | --- | --- | --- | --- | --- |
+| **v0.8.1** | Ops hardening, Agent concurrency & v0.8 polish | Reuses v0.8.0 metadata, Manticore & derived tables (zero rebuild) | Export virtual enrichment, Web UI folding/`scope=group`/diagnostics | `cached_config` + manifest/LRU hot cache, configurable `manticore_broad_threads`, `per_worker_concurrency`, `GET /metrics`, safe `disk-emergency`, stateless auto-restart, `oa index`/`oa config audit`/`oa state prune` |
 | **v0.8.0** | Search folding & full-corpus author fast path | 492M `author_works_index` + 76.85M unified `work_dedup_citations` + 2.23M `work_group_rank` | `search_folding=true`, global author folding, `group_cited_by_groups:desc` sort, unified citing-group dedup | Eliminates cross-disciplinary 504 timeouts (`<0.3s`), eliminates Top-N preprint truncation & 20% citation inversion |
 | **v0.7.x** (`0.7.0`–`0.7.3`) | Derived version-group metrics & batch ergonomics | Materialized `group_metrics` (1.11M groups), `author_works_index`, `work_dedup_citations` | Exact edge-deduplicated `group_cited_by_count` / `group_cited_by_groups`, refined `preferred_openalex_id`, `scope=group` | `POST /v1/authors/batch`, `/v1/authors` `institution`/`country`/`affiliation_search`, standalone `title_equal` fix, `select=version_group_summary,citation_counts_summary,doi_conflict,preprint_warning` |
 | **v0.6.0** | Stable local retrieval & bounded full-scope matching | 492M metadata + 76.85M Earth Manticore + 2.65M arXiv + full-Earth `b017` groups | Conservative automatic matching (`automatic-bibliographic-v1`), record-level counts (`search_folding=false`) | Default indexed `/works` scope, explicit `search_scope=metadata`, spilling anti-join & bounded progress SQL, verified arXiv row hydration |
@@ -15,6 +16,22 @@
 | **v0.1.0–v0.2.0rc1** | Local OpenAlex snapshot baseline & community split | ClickHouse metadata + reference edges + optional Manticore | None | Core `/v1/*` and official-style routes, MIT community layout, Linux x86_64/ARM64 native engines |
 
 ---
+
+## v0.8.1 (2026-12-13)
+
+- **Service configuration governance & operational hardening**:
+  - `disk-emergency` stops only owned background write/batch jobs and `export-worker`, writes `var/run/resource-alerts.json`, and preserves online ClickHouse/Manticore/API by default (`disk_emergency_stop_engines: false`).
+  - Enforce `workspace.claim()` across all profiles; record `app_version` in service state files for `version_drift` detection; intersect `cpu_affinity` safely against available CPUs.
+  - Add bounded exponential-backoff auto-restart for stateless services (`api`, `export-worker`, `monitor`), keeping ClickHouse/Manticore and batch jobs fail-fast.
+  - Disable Manticore `query_log` by default with `SIGUSR1` log rotation in `manticore_runtime.py` (keeping `manticore_engine.py` byte-identical); switch `diagnostics.backend_snapshot()` to ClickHouse + Manticore; make ClickHouse cache/reader parameters and `monitor` scan interval configurable.
+  - Add CLI `oa index {author-works,group-metrics,dedup-citations,group-rank} {build,status}`, `oa config audit`, `oa state prune [--apply]`, and `RLIMIT_NOFILE`/drift checks in `oa doctor`.
+- **Agent high-concurrency optimization & observability**:
+  - Add thread-safe `cached_config()`, 2s manifest caching, and bounded immutable LRU hot caches (`hot_cache_entries`, `hot_cache_meta_entries`) for details, DOI/ORCID resolution, citation counts, and version groups.
+  - Make Manticore broad/authorship query threads configurable (`manticore_broad_threads`, `manticore_authorship_threads`) and add explicit `per_worker_concurrency` overload shedding (`429 Retry-After: 1`).
+  - Add zero-dependency `GET /metrics` (Prometheus + JSON) and `SLOW_REQUEST` warnings.
+- **v0.8 end-to-end polish**:
+  - Fix `exports.py` virtual `select`/CSV enrichment and `author_works_index` fast path in `metadata` exports; clarify `fold_versions` export contract.
+  - Wire Web UI controls for `search_scope=metadata`, `fold_versions`, `group_cited_by_groups:desc`, diagnostic/dedup tags, detail `scope=record|group` citation switch, and author `country`/`affiliation_search` filters.
 
 ## v0.8.0 (2026-12-09)
 

@@ -2,7 +2,7 @@
 
 [中文](API-REFERENCE.zh-CN.md) · [Documentation](INDEX.md)
 
-Contract version: v0.6.0. Interface review: 2026-12-07. Public contracts and installation evidence are maintained separately.
+Contract version: v0.8.1. Interface review: 2026-12-13. Public contracts and installation evidence are maintained separately.
 
 ## Contents
 
@@ -25,7 +25,7 @@ Contract version: v0.6.0. Interface review: 2026-12-07. Public contracts and ins
 
 ## 1. Connect and choose a route
 
-This reference describes the **v0.6.0** HTTP contract. Installations publish their own metadata, indexes and optional sources. Check `/readyz` and `/capabilities` before assuming a feature or dataset is available. Use `/v1` for local application examples; `/{entity}` offers a supported subset of the official-style API, not full parity.
+This reference describes the **v0.8.1** HTTP contract. Installations publish their own metadata, indexes and optional sources. Check `/readyz` and `/capabilities` before assuming a feature or dataset is available. Use `/v1` for local application examples; `/{entity}` offers a supported subset of the official-style API, not full parity.
 
 Set `BASE_URL` to your service origin, without a trailing slash. `127.0.0.1` reaches the caller's own network namespace. Another Pod must use the **service Pod's reachable IP or DNS name**, not its own loopback. All application requests use the API HTTP port; clients do not connect directly to ClickHouse or Manticore.
 
@@ -38,6 +38,7 @@ Community deployments default to authentication. Send `X-API-Key`, or `Authoriza
 | `/openapi.json` | Machine-readable route/schema inventory |
 | `/healthz`, `/readyz` | Process health and backend readiness |
 | `/capabilities`, `/status` | Supported queries, coverage and operational state |
+| `/metrics` | Per-worker Prometheus (`text/plain`) or JSON (`?format=json`) latency, error, overload and cache metrics |
 
 Some parameters are parsed dynamically and are not fully described in OpenAPI. Use this manual with `/capabilities`, not OpenAPI alone.
 
@@ -83,17 +84,18 @@ All routes below are GET unless marked POST. Generic `{entity}` values are liste
 
 | Method | Route | Parameters / body |
 | --- | --- | --- |
-| GET | `/healthz`, `/readyz`, `/status`, `/capabilities` | — |
-| GET | `/v1/{entity}` | search/filter/paging (section 4) |
+| GET | `/healthz`, `/readyz`, `/status`, `/capabilities`, `/metrics` | optional `format=prometheus\|json` on `/metrics` |
+| GET | `/v1/{entity}` | search/filter/paging/folding (section 4) |
 | GET | `/v1/{entity}/{identifier}` | `select` |
 | GET | `/v1/works/lookup` | `identifier`, `scheme=doi`, `select` |
 | GET | `/v1/{entity}/lookup` | `identifier`, `scheme=openalex`, `select` |
-| POST | `/v1/works/batch` | `{"identifiers":[...]}`; query `select` |
+| POST | `/v1/works/batch` | `{"identifiers":[...]}`; query `select` (supports virtual diagnostic/metrics fields) |
+| POST | `/v1/authors/batch` | `{"identifiers":[...]}` (1–100 Author IDs or ORCIDs); query `select` |
 | GET | `/v1/works/classification` | `identifier`, optional `scheme` |
-| GET | `/v1/works/{work_id}/references` | `per_page`, `cursor`, `select` |
-| GET | `/v1/works/{work_id}/citations` | `per_page`, `cursor`, `select` |
+| GET | `/v1/works/{work_id}/references` | `per_page`, `cursor`, `select`, `scope=record\|group` |
+| GET | `/v1/works/{work_id}/citations` | `per_page`, `cursor`, `select`, `scope=record\|group` |
 | GET | `/v1/works/{work_id}/related-works` | `select` |
-| GET | `/v1/works/{work_id}/citation-counts` | — |
+| GET | `/v1/works/{work_id}/citation-counts` | `scope=record\|group` |
 | POST | `/v1/references/match` | `{"references":[...]}`; query `search_scope` |
 | GET | `/v1/works/{work_id}/version-group` | — |
 | GET | `/v1/works/{work_id}/version-candidates` | `relationship_release`, `cursor`, `per_page` |
@@ -125,7 +127,9 @@ All routes below are GET unless marked POST. Generic `{entity}` values are liste
 | `filter` | empty; ≤8,000 | Local filter grammar below |
 | `corpus` | `all` | `core` means `is_xpac=false`; null is not core |
 | `sort` | relevance descending with text/author search, otherwise ID ascending | Comma-separated `field:asc` / `field:desc` |
-| `select` | all source fields | Comma-separated **top-level** field names; selected absent fields become null |
+| `select` | all source fields | Comma-separated **top-level** field names (works also support virtual `version_group_summary`, `citation_counts_summary`, `doi_conflict`, `preprint_warning`); selected absent fields become null |
+| `fold_versions` | `false` | Optional works parameter (`true`/`false`); collapses confirmed version-group duplicates (exact global folding for author queries and bounded-window folding for text queries) when `search_folding` is ready |
+| `affiliation_search` | empty | Optional `/v1/authors` parameter; matches institution names/aliases via published institutions catalog (`filter` on `/v1/authors` also accepts `institution:I…` and `country:XX`) |
 | `page` | 1; ≥1 | Offset paging within first 10,000 results |
 | `per_page` | 25; 1–100 | Page size |
 | `cursor` | absent | Opaque continuation; keep other parameters identical |
@@ -136,7 +140,7 @@ All routes below are GET unless marked POST. Generic `{entity}` values are liste
 
 A standalone `title_equal` predicate can be slow on large indexes. When the full title is known, combine discriminative `search` terms and `search_field=title` with `title_equal` to narrow candidates while retaining equality.
 
-Sort vocabulary: `relevance`, `id`, `year`, `cited_by_count`, `works_count`, `date`. Availability depends on entity and engine; date sorting is not supported by the deployed Manticore path. Use `year:desc` for work chronology. Counts/rankings are snapshot values, not current online citation metrics.
+Sort vocabulary: `relevance`, `id`, `year`, `cited_by_count`, `works_count`, `date`, plus derived group-citation sorts `group_cited_by_groups`, `group_cited_by_count`, and `dedup_cited_by_groups` on works when derived version metrics are materialized. Availability depends on entity and engine; date sorting is not supported by the deployed Manticore path. Use `year:desc` for work chronology. Counts/rankings are snapshot values, not current online citation metrics.
 
 Filter grammar: comma = AND; `|` = same-field OR (maximum 100 alternatives); `!` = NOT; numeric/date ranges `low..high`, `>=value`, `<value`; `null` / `!null` = missing / present. Booleans use lowercase `true` / `false`. URL-encode values; do not concatenate unescaped user text into URLs.
 
@@ -332,7 +336,7 @@ curl -fsSG "$BASE_URL/v1/arxiv/works" \
 
 `POST /v1/exports` returns HTTP 202 and a job state with `id`. Provide **exactly one** of `query` or `identifiers`. Optional `source` defaults to `openalex`; use `arxiv` for the source-specific route/list. Formats: `jsonl.gz` (default), `csv`, `doi.txt`, `ids.txt`; no duplicate formats. Optional top-level `select` is a comma-separated field string; `csv_fields` is a unique column-name array.
 
-OpenAlex query routes: `/v1/works` and `/works`. arXiv query route: `/v1/arxiv/works`, with `source=arxiv`. Queries export **all matching records**, not just the visible page. Query params exclude page/per_page/cursor, grouping, sample/seed and credentials. Query values must use supported scalar forms (OpenAlex strings/integers; use strings in portable requests). Exports follow the same scope decisions as listings and pin generation/build/source. Output order is stable ID order, independent of relevance ranking.
+OpenAlex query routes: `/v1/works` and `/works`. arXiv query route: `/v1/arxiv/works`, with `source=arxiv`. Queries export **all matching records**, not just the visible page. Query params exclude page/per_page/cursor, grouping, sample/seed, `fold_versions=true` and credentials. Query values must use supported scalar forms (OpenAlex strings/integers; use strings in portable requests). Exports follow the same scope decisions as listings (including `author_works_index` acceleration on `search_scope=metadata` author exports) and pin generation/build/source. Output order is stable ID order, independent of relevance ranking. Requested virtual `select` fields (`version_group_summary`, `citation_counts_summary`, `doi_conflict`, `preprint_warning`) and derived CSV columns (`dedup_cited_by_groups`, `group_cited_by_groups`, `version_group_state`) are batch-enriched automatically during export.
 
 Identifier exports accept DOI/work ID strings (OpenAlex, ≤2,000 characters each) or arXiv identifiers for source=arxiv (up to 100,000 entries). All HTTP POST bodies are limited to 1 MiB, so split large requests by serialized size; there is no promised 100,000-item OpenAlex request capacity. Invalid, ambiguous and absent inputs are reported without automatically selecting a candidate. Duplicate inputs do not imply duplicate output records.
 

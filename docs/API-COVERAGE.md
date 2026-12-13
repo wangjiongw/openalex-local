@@ -2,9 +2,16 @@
 
 For endpoint parameters, response fields and runnable examples, read the [API reference](API-REFERENCE.md).
 
-## v0.6.0 stable contract
+## v0.8.1 stable contract
 
-v0.6.0 reuses published metadata, text indexes and validated relationship releases.
+v0.8.1 preserves the v0.6.0 scope contract while adding optional derived-table capabilities
+(full-corpus `author_works_index`, unified `work_dedup_citations`, `group_metrics` /
+`work_group_rank`), optional `fold_versions=true` and `sort=group_cited_by_groups:desc|asc`
+on `/works` and `/v1/works`, `scope=group` citation/reference queries, `POST /v1/authors/batch`,
+author `institution`/`country`/`affiliation_search` filters, virtual `select` fields
+(`version_group_summary`, `citation_counts_summary`, `doi_conflict`, `preprint_warning`)
+across both queries and exports, `GET /metrics`, and configurable high-concurrency caching/threading.
+
 On installations with a published Manticore work index, `/works` defaults to the
 published index scope, including author and year filters. Responses identify the
 scope; this does not imply all-discipline text coverage. `/v1/works` retains its
@@ -12,10 +19,11 @@ indexed contract. Exact identifier-only filters and DOI/ID details retain comple
 imported metadata coverage. Metadata-only installations retain metadata listing.
 
 Use `/works?search_scope=metadata` explicitly for full imported metadata predicates,
-grouping or sampling. This mode does not accept text search and broad JSON scans
-may reach the existing deadline. Unsupported indexed predicates return an error
-instead of silently switching scope. Query exports use the same scope decision;
-existing export plans and valid historical cursors keep their pinned semantics.
+grouping or sampling. When `author_works_index` is materialized, positive author/ORCID
+filters execute via the fast index in both queries and metadata exports. Unsupported
+indexed predicates return an error instead of silently switching scope. Query exports
+retain record-level stable ID ordering (rejecting `fold_versions=true`) and preserve
+existing export plans and valid historical cursors.
 
 Large version-processing queries use bounded association sets and a spilling anti
 join for source selection. Automatic assessment retains durable SQLite checkpoints,
