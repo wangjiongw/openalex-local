@@ -6,11 +6,16 @@ import re
 
 from fastapi import HTTPException
 
+from . import config as _config_mod
 from .config import config, read_generation
 from .query import encode_cursor, decode_cursor, fingerprint
 from .model import normalize_title
-from .backend import sql_string
-from . import search_versions
+from .backend import Backend, sql_string
+from . import hot_cache, search_versions
+
+
+def _cfg():
+    return config() if config is not _config_mod.config else _config_mod.cached_config()
 from .backend import BackendError
 from .manticore_engine import Client, NUMBERS
 from .manticore_query import request_body
@@ -111,11 +116,13 @@ def search_request(entity, body, tables, limit, offset=0, scroll=None, layout="l
         native["query"].pop("match_all", None)
     # Broad text scoring needs parallelism; cheap queries retain the shared pool's smaller fan-out.
     clauses = native["query"].get("bool", {}).get("must", [])
+    cfg = _cfg()
     if entity == "works" and any(re.search(r"@\([^)]*\b(?:abstract|keywords)(?:_en)?\b", c.get("query_string", "")) for c in clauses):
-        native["options"]["threads"] = 32
+        native["options"]["threads"] = max(1, int(cfg.get("manticore_broad_threads", 32)))
     # shortcut: nested identity filters still scan; add flat postings if broad filters dominate load.
     if entity == "works" and "attrs.authorships" in native["expressions"].get("oa_predicate", "") and not any(c.get("query_string") for c in clauses):
-        native["options"]["threads"] = min(96, len(os.sched_getaffinity(0)))
+        auth_threads = int(cfg.get("manticore_authorship_threads", 0))
+        native["options"]["threads"] = auth_threads if auth_threads > 0 else min(96, len(os.sched_getaffinity(0)))
     native["_source"] = ["original_id", "group_name"]
     if entity != "works" and "_score" in native["sort"][0]:
         text = catalog_text(original_body["query"])
@@ -128,7 +135,7 @@ def search_request(entity, body, tables, limit, offset=0, scroll=None, layout="l
 def listing(entity, body, select, page, per_page, cursor, count, scores, search_scope, meta):
     from .api import backend, selected, require_search
     started = time.perf_counter()
-    cfg = config()
+    cfg = _cfg()
     if entity != "works":
         def validate(node):
             if not isinstance(node, dict):
@@ -174,7 +181,15 @@ def listing(entity, body, select, page, per_page, cursor, count, scores, search_
     total = payload["total"] if payload else result["hits"]["total"]
     consumed = (payload["consumed"] if payload else offset) + len(hits)
     keys = [h["_source"]["original_id"] for h in hits]
-    details = backend().details(meta["generation"], entity, keys)
+    b = backend()
+    cap = int(cfg.get("hot_cache_entries", 2000))
+    if isinstance(b, Backend) and cap > 0:
+        details = hot_cache.get_details(
+            str(_config_mod.ROOT), meta["generation"], entity, keys, cap,
+            lambda missing: b.details(meta["generation"], entity, missing),
+        )
+    else:
+        details = b.details(meta["generation"], entity, keys)
     LOG.info("manticore_query build=%s entity=%s prepare=%.4f engine=%.4f hydrate=%.4f count=%s",
              manifest["build"], entity, prepared-started, searched-prepared,
              time.perf_counter()-searched, total)

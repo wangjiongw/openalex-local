@@ -10,6 +10,16 @@ from .ingest import lock
 from . import diagnostics
 
 SERVICES = ["clickhouse", "opensearch", "manticore", "api", "monitor", "export-worker"]
+NON_SERVICE_STATE_FILES = frozenset(
+    {
+        "disk-usage.json",
+        "resource-latest.json",
+        "resource-alerts.json",
+        "workspace-owner.json",
+        "manticore-recovery.json",
+        "throughput96-cpus.json",
+    }
+)
 
 
 def engine_configs():
@@ -25,6 +35,11 @@ def engine_configs():
     ]:
         p.mkdir(parents=True, exist_ok=True)
     chport = urlparse(c["ch_url"]).port
+    mark_cache_bytes = int(c.get("clickhouse_mark_cache_gib", 4)) * 1024**3
+    uncompressed_cache_bytes = int(c.get("clickhouse_uncompressed_cache_gib", 8)) * 1024**3
+    reader_memory_bytes = int(c.get("clickhouse_reader_memory_gib", 8)) * 1024**3
+    reader_max_threads = int(c.get("clickhouse_reader_max_threads", 4))
+    bg_pool = int(c.get("clickhouse_background_pool_size", 8))
     xml = f"""<clickhouse>
  <logger><level>information</level><console>true</console></logger>
  <listen_host>127.0.0.1</listen_host><http_port>{chport}</http_port><tcp_port>{c.get("ch_tcp_port", 19000)}</tcp_port>
@@ -32,16 +47,16 @@ def engine_configs():
  <users_config>{conf}/clickhouse-users.xml</users_config>
  <max_server_memory_usage>{c["clickhouse_memory_gib"] * 1024**3}</max_server_memory_usage>
  <memory_worker_use_cgroup>{str(c.get("ch_memory_worker_use_cgroup", c.get("execution_profile") != "community")).lower()}</memory_worker_use_cgroup>
- <max_thread_pool_size>512</max_thread_pool_size><background_pool_size>8</background_pool_size>
- <background_schedule_pool_size>8</background_schedule_pool_size><background_move_pool_size>2</background_move_pool_size>
+ <max_thread_pool_size>512</max_thread_pool_size><background_pool_size>{bg_pool}</background_pool_size>
+ <background_schedule_pool_size>{bg_pool}</background_schedule_pool_size><background_move_pool_size>2</background_move_pool_size>
  <background_fetches_pool_size>2</background_fetches_pool_size><background_common_pool_size>2</background_common_pool_size>
  <max_concurrent_queries>0</max_concurrent_queries>
- <mark_cache_size>4294967296</mark_cache_size><uncompressed_cache_size>8589934592</uncompressed_cache_size>
+ <mark_cache_size>{mark_cache_bytes}</mark_cache_size><uncompressed_cache_size>{uncompressed_cache_bytes}</uncompressed_cache_size>
  <merge_tree><number_of_free_entries_in_pool_to_execute_mutation>4</number_of_free_entries_in_pool_to_execute_mutation><number_of_free_entries_in_pool_to_lower_max_size_of_merge>4</number_of_free_entries_in_pool_to_lower_max_size_of_merge><number_of_free_entries_in_pool_to_execute_optimize_entire_partition>4</number_of_free_entries_in_pool_to_execute_optimize_entire_partition></merge_tree>
 </clickhouse>"""
     users = f"""<clickhouse><profiles><default><max_threads>8</max_threads></default>
  <ingest><async_insert>0</async_insert><max_threads>8</max_threads><max_memory_usage>34359738368</max_memory_usage></ingest>
- <reader><readonly>1</readonly><max_threads>4</max_threads><max_memory_usage>8589934592</max_memory_usage><use_uncompressed_cache>1</use_uncompressed_cache><max_execution_time>{c["query_timeout"]}</max_execution_time></reader>
+ <reader><readonly>1</readonly><max_threads>{reader_max_threads}</max_threads><max_memory_usage>{reader_memory_bytes}</max_memory_usage><use_uncompressed_cache>1</use_uncompressed_cache><max_execution_time>{c["query_timeout"]}</max_execution_time></reader>
  </profiles><users>
  <ingest><password>{escape(c["ch_admin_password"])}</password><networks><ip>127.0.0.1</ip></networks><profile>ingest</profile><quota>default</quota><access_management>1</access_management></ingest>
  <api_reader><password>{escape(c["ch_reader_password"])}</password><networks><ip>127.0.0.1</ip></networks><profile>reader</profile><quota>default</quota></api_reader>
@@ -134,21 +149,26 @@ def state_path(service):
     return ROOT / "var/run" / f"{service}.json"
 
 
-def resource_status():
+def resource_status(active_only=False):
     records = {}
     seen = set()
     rss = 0
     python_rss = 0
-    for path in (ROOT / "var/run").glob("*.json"):
-        proc = identity(path)
+    run_dir = ROOT / "var/run"
+    for path in run_dir.glob("*.json") if run_dir.exists() else ():
+        if path.name in NON_SERVICE_STATE_FILES or path.name.endswith("-status.json"):
+            continue
         try:
             saved = json.loads(path.read_text())
         except (OSError, ValueError):
             # A state/cache file can disappear after glob on the shared filesystem.
             # One missing observation must not terminate every service supervisor.
             continue
-        if "pid" not in saved:
+        if not isinstance(saved, dict) or "pid" not in saved:
             continue
+        if active_only and saved.get("state") == "stopped" and saved.get("exit_code") is not None:
+            continue
+        proc = identity(path)
         orphan = identity(path, child=True) if not proc else None
         record = {
             "orphan_child": orphan.pid if orphan else None,
@@ -157,6 +177,8 @@ def resource_status():
             "exit_code": saved.get("exit_code"),
             "started": saved.get("started"),
             "state": saved.get("state"),
+            "app_version": saved.get("app_version"),
+            "restart_count": saved.get("restart_count", 0),
             "stop_pending": saved.get("stop_pending", False),
             "unclean_stop": saved.get("unclean_stop", False),
         }
@@ -245,10 +267,63 @@ def health(service):
         return False
 
 
+def prune_state(apply=False):
+    """Archive stopped non-core job state files from var/run into var/run/archive."""
+    run_dir = ROOT / "var/run"
+    archive_dir = run_dir / "archive"
+    candidates = []
+    core = set(SERVICES)
+    for path in sorted(run_dir.glob("*.json")) if run_dir.exists() else ():
+        if path.name in NON_SERVICE_STATE_FILES or path.stem in core:
+            continue
+        if identity(path) or identity(path, child=True):
+            continue
+        candidates.append(path)
+    moved = []
+    if apply and candidates:
+        archive_dir.mkdir(parents=True, exist_ok=True)
+        for path in candidates:
+            target = archive_dir / path.name
+            path.replace(target)
+            moved.append(path.name)
+    return {
+        "apply": bool(apply),
+        "count": len(candidates),
+        "archive_dir": str(archive_dir),
+        "files": moved if apply else [p.name for p in candidates],
+    }
+
+
+def version_drift():
+    """Report running core services whose recorded app_version differs from current package."""
+    expected = __import__("openalex_api").__version__
+    drifted = {}
+    for service in SERVICES:
+        path = ROOT / "var/run" / f"{service}.json"
+        if not path.exists():
+            continue
+        if not identity(path):
+            continue
+        try:
+            saved = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        running_version = saved.get("app_version") or "unknown/legacy"
+        if running_version != expected:
+            drifted[service] = {
+                "running_version": running_version,
+                "expected_version": expected,
+                "pid": saved.get("pid"),
+                "started": saved.get("started"),
+            }
+    return drifted
+
+
 def start(service, extra=None):
-    if config().get("adopted_from") and service in ("clickhouse", "manticore", "opensearch"):
+    cfg = config()
+    if cfg.get("adopted_from") and service in ("clickhouse", "manticore", "opensearch"):
         raise ValueError("adopted read-only workspaces cannot manage shared backends")
-    if service in ("clickhouse", "manticore", "opensearch") and config().get("execution_profile") == "community":
+    if service in ("clickhouse", "manticore", "opensearch", "export-worker"):
         from .workspace import claim
         claim()
     with lock(ROOT / "var/run" / f"{service}.control.lock"):
@@ -280,8 +355,11 @@ def start(service, extra=None):
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
+        manticore_timeout = int(cfg.get("manticore_startup_timeout", 600))
         deadline = time.monotonic() + (
-            600 if service in ["clickhouse", "opensearch", "canary"] else 20
+            manticore_timeout
+            if service == "manticore"
+            else 600 if service in ["clickhouse", "opensearch", "canary"] else 20
         )
         while time.monotonic() < deadline:
             if proc.poll() is not None:
@@ -326,14 +404,22 @@ def start(service, extra=None):
                     or time.time() - json.loads(p.read_text())["started"] > 3
                 )
             ):
-                return {"service": service, "pid": proc.pid, "healthy": True}
+                result = {"service": service, "pid": proc.pid, "healthy": True}
+                if service == "manticore":
+                    rec_path = ROOT / "var/run/manticore-recovery.json"
+                    if rec_path.exists():
+                        try:
+                            result["recovery"] = json.loads(rec_path.read_text())
+                        except (OSError, ValueError):
+                            pass
+                return result
             time.sleep(0.5)
         raise RuntimeError(
             f"{service} did not become healthy; inspect ./oa logs {service}"
         )
 
 
-def stop(service, force=False):
+def stop(service, force=False, reason="manual"):
     with lock(ROOT / "var/run" / f"{service}.control.lock"):
         p = state_path(service)
         proc = identity(p)
@@ -342,7 +428,8 @@ def stop(service, force=False):
             if child:
                 atomic_json(ROOT / "var/run/stop-receipts" / f"{service}.json",
                             dict(service=service, pid=child.pid, create_time=child.create_time(),
-                                 unclean_stop=True, reason="explicit-force", time=time.time()))
+                                 unclean_stop=True, reason="explicit-force" if reason == "manual" else reason,
+                                 requested_by_pid=os.getpid(), time=time.time()))
                 os.killpg(child.pid, signal.SIGKILL)
                 if not proc:
                     child.wait(timeout=40)
@@ -351,12 +438,18 @@ def stop(service, force=False):
             child = identity(p, child=True)
             if not child:
                 return {"service": service, "already_stopped": True}
+            atomic_json(ROOT / "var/run/stop-receipts" / f"{service}.last.json",
+                        dict(service=service, pid=child.pid, reason=reason,
+                             requested_by_pid=os.getpid(), orphan=True, time=time.time()))
             os.killpg(child.pid, signal.SIGTERM)
             try:
                 child.wait(timeout=40)
             except psutil.TimeoutExpired:
                 raise RuntimeError("Orphan child still stopping")
             return {"service": service, "orphan_stopped": True}
+        atomic_json(ROOT / "var/run/stop-receipts" / f"{service}.last.json",
+                    dict(service=service, pid=getattr(proc, "pid", None), reason=reason,
+                         requested_by_pid=os.getpid(), orphan=False, time=time.time()))
         proc.send_signal(signal.SIGTERM)
         try:
             proc.wait(timeout=40)
@@ -478,6 +571,8 @@ def command(service, extra):
 
 
 def supervise(service, extra=None):
+    import socket
+
     with lock(ROOT / "var/run" / f"{service}.supervisor.lock"):
         logger = logging.getLogger("supervisor")
         logger.setLevel(logging.INFO)
@@ -492,97 +587,170 @@ def supervise(service, extra=None):
             pid=os.getpid(),
             create_time=own.create_time(),
             started=time.time(),
+            app_version=__import__("openalex_api").__version__,
+            python=sys.executable,
+            host=socket.gethostname(),
+            restart_count=0,
+            restarts=[],
             exit_code=None,
         )
         atomic_json(p, state)
         cfg = config()
         cpus = own.cpu_affinity()
-        own.cpu_affinity(cfg.get("cpu_affinity", cpus[: cfg["cpus"]]))
-        child = None
-        try:
-            cmd, env = command(service, extra or [])
-            child = subprocess.Popen(
-                cmd,
-                cwd=CODE_ROOT,
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                start_new_session=True,
-            )
-            state["child_pid"] = child.pid
-            state["child_create_time"] = psutil.Process(child.pid).create_time()
-            atomic_json(p, state)
-            stopping = False
-
-            def terminate(signum=None, frame=None):
-                nonlocal stopping
-                stopping = True
-                if child.poll() is None:
-                    try:
-                        os.killpg(child.pid, signal.SIGTERM)
-                    except ProcessLookupError:
-                        pass
-
-            signal.signal(signal.SIGTERM, terminate)
-            signal.signal(signal.SIGINT, terminate)
-
-            def drain():
-                for raw in iter(child.stdout.readline, b""):
-                    logger.info(raw.decode("utf-8", errors="replace").rstrip())
-
-            thread = threading.Thread(target=drain, daemon=True)
-            thread.start()
-            stop_at = None
-            while child.poll() is None:
-                resources = resource_status()
-                if (
-                    not stopping
-                    and resources["total_rss_bytes"]
-                    > (
-                        960
-                        if cfg.get("execution_profile") == "throughput96"
-                        else cfg["memory_gib"]
-                    )
-                    * 1024**3
-                    and memory_victim(resources) == service
-                ):
-                    logger.error(
-                        "Project aggregate RSS exceeds memory budget; stopping service"
-                    )
-                    state["stop_reason"] = "aggregate-rss-budget"
-                    state["diagnostic_path"] = diagnostics.incident(
-                        "memory-budget",
-                        {"service": service, "resources": resources},
-                        stacks=True,
-                    )
-                    atomic_json(p, state)
-                    terminate()
-                if stopping:
-                    stop_at = stop_at or time.monotonic()
-                    if time.monotonic() - stop_at > 30 and not state.get("stop_pending"):
-                        state.update(stop_pending=True, state="stop_pending", stop_requested_at=time.time())
-                        emergency = state.get("stop_reason") == "aggregate-rss-budget"
-                        if emergency:
-                            state.update(unclean_stop=True, force_reason="aggregate-rss-budget")
-                        atomic_json(p, state)
-                        if emergency:
-                            logger.error("Emergency memory stop timed out; killing owned child process group")
-                            try:
-                                os.killpg(child.pid, signal.SIGKILL)
-                            except ProcessLookupError:
-                                pass
-                        else:
-                            logger.warning("Graceful stop still pending; owned child retained")
-                time.sleep(1)
-            thread.join(timeout=2)
-            if child.returncode != 0 and not state.get("diagnostic_path"):
-                state["diagnostic_path"] = diagnostics.incident(
-                    "service-exit", {"service": service, "returncode": child.returncode}
+        wanted = cfg.get("cpu_affinity")
+        if wanted:
+            selected_cpus = [cpu for cpu in wanted if cpu in cpus]
+            if len(selected_cpus) < len(wanted):
+                logger.warning(
+                    "Configured cpu_affinity has %d unavailable CPU(s); intersecting with allowed set (%d)",
+                    len(wanted) - len(selected_cpus),
+                    len(selected_cpus),
                 )
-            state.update(exit_code=child.returncode, stopped=time.time(), stop_pending=False, state="stopped")
-            atomic_json(p, state)
-            logger.info("Service exited with code %s", child.returncode)
+            if not selected_cpus:
+                selected_cpus = cpus[: max(1, min(len(cpus), cfg["cpus"]))]
+                logger.warning(
+                    "Configured cpu_affinity has no overlap with allowed CPUs; falling back to %d allowed CPU(s)",
+                    len(selected_cpus),
+                )
+            own.cpu_affinity(selected_cpus)
+        else:
+            own.cpu_affinity(cpus[: max(1, min(len(cpus), cfg["cpus"]))])
+        auto_restart_services = set(cfg.get("auto_restart_services", ("api", "export-worker", "monitor")))
+        # Stateful databases and batch jobs never auto-restart; fail fast to avoid masking corruption.
+        allow_restart = service in auto_restart_services and service not in ("clickhouse", "manticore", "opensearch", "canary")
+        max_restarts = int(cfg.get("restart_max_attempts", 3))
+        restart_window = float(cfg.get("restart_window_seconds", 600))
+        restart_backoff = float(cfg.get("restart_backoff_seconds", 5))
+        child = None
+        stopping = False
+
+        def terminate(signum=None, frame=None):
+            nonlocal stopping
+            stopping = True
+            if child and child.poll() is None:
+                try:
+                    os.killpg(child.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+
+        signal.signal(signal.SIGTERM, terminate)
+        signal.signal(signal.SIGINT, terminate)
+        try:
+            while True:
+                cmd, env = command(service, extra or [])
+                child = subprocess.Popen(
+                    cmd,
+                    cwd=CODE_ROOT,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
+                state["child_pid"] = child.pid
+                state["child_create_time"] = psutil.Process(child.pid).create_time()
+                state["state"] = "running"
+                atomic_json(p, state)
+
+                def drain(stream=child.stdout):
+                    for raw in iter(stream.readline, b""):
+                        logger.info(raw.decode("utf-8", errors="replace").rstrip())
+
+                thread = threading.Thread(target=drain, daemon=True)
+                thread.start()
+                stop_at = None
+                while child.poll() is None:
+                    try:
+                        resources = resource_status(active_only=True)
+                    except TypeError:
+                        resources = resource_status()
+                    if (
+                        not stopping
+                        and resources["total_rss_bytes"]
+                        > (
+                            960
+                            if cfg.get("execution_profile") == "throughput96"
+                            else cfg["memory_gib"]
+                        )
+                        * 1024**3
+                        and memory_victim(resources) == service
+                    ):
+                        logger.error(
+                            "Project aggregate RSS exceeds memory budget; stopping service"
+                        )
+                        state["stop_reason"] = "aggregate-rss-budget"
+                        state["diagnostic_path"] = diagnostics.incident(
+                            "memory-budget",
+                            {"service": service, "resources": resources},
+                            stacks=True,
+                        )
+                        atomic_json(p, state)
+                        terminate()
+                    if stopping:
+                        stop_at = stop_at or time.monotonic()
+                        if time.monotonic() - stop_at > 30 and not state.get("stop_pending"):
+                            state.update(stop_pending=True, state="stop_pending", stop_requested_at=time.time())
+                            emergency = state.get("stop_reason") == "aggregate-rss-budget"
+                            if emergency:
+                                state.update(unclean_stop=True, force_reason="aggregate-rss-budget")
+                            atomic_json(p, state)
+                            if emergency:
+                                logger.error("Emergency memory stop timed out; killing owned child process group")
+                                try:
+                                    os.killpg(child.pid, signal.SIGKILL)
+                                except ProcessLookupError:
+                                    pass
+                            else:
+                                logger.warning("Graceful stop still pending; owned child retained")
+                    time.sleep(1)
+                thread.join(timeout=2)
+                if child.returncode != 0 and not state.get("diagnostic_path"):
+                    state["diagnostic_path"] = diagnostics.incident(
+                        "service-exit", {"service": service, "returncode": child.returncode}
+                    )
+                if not stopping and child.returncode != 0 and allow_restart and max_restarts > 0:
+                    now = time.time()
+                    recent = [ts for ts in state.get("restarts", []) if now - ts <= restart_window]
+                    if len(recent) < max_restarts:
+                        recent.append(now)
+                        delay = restart_backoff * (2 ** (len(recent) - 1))
+                        state.update(
+                            restarts=recent,
+                            restart_count=state.get("restart_count", 0) + 1,
+                            last_restart_at=now,
+                            last_exit_code=child.returncode,
+                            state="restarting",
+                            stop_pending=False,
+                        )
+                        atomic_json(p, state)
+                        logger.warning(
+                            "Service %s exited unexpectedly (code=%s); restarting in %.1fs (%d/%d in %.0fs window)",
+                            service,
+                            child.returncode,
+                            delay,
+                            len(recent),
+                            max_restarts,
+                            restart_window,
+                        )
+                        deadline = time.monotonic() + delay
+                        while not stopping and time.monotonic() < deadline:
+                            time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
+                        if not stopping:
+                            state["diagnostic_path"] = None
+                            continue
+                    else:
+                        state["restart_exhausted"] = True
+                        logger.error(
+                            "Service %s exceeded max restarts (%d in %.0fs); staying stopped",
+                            service,
+                            max_restarts,
+                            restart_window,
+                        )
+                final_state = "failed" if state.get("restart_exhausted") else "stopped"
+                state.update(exit_code=child.returncode, stopped=time.time(), stop_pending=False, state=final_state)
+                atomic_json(p, state)
+                logger.info("Service exited with code %s", child.returncode)
+                break
         except Exception:
             logger.exception("Supervisor failed")
             state.update(exit_code=1, stopped=time.time())
@@ -593,6 +761,9 @@ def supervise(service, extra=None):
                 except ProcessLookupError:
                     pass
             raise
+        finally:
+            logger.removeHandler(handler)
+            handler.close()
 
 
 def controller_conflict(g, current_pid=None):

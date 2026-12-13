@@ -1,7 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const labels = {works:"作品",authors:"作者",institutions:"机构",sources:"期刊与来源",publishers:"出版商",funders:"资助方",awards:"资助项目",topics:"主题",keywords:"关键词",concepts:"概念",domains:"学科领域",fields:"学科",subfields:"子学科",countries:"国家与地区",continents:"大洲",languages:"语言",licenses:"许可协议","institution-types":"机构类型","source-types":"来源类型","work-types":"作品类型",sdgs:"可持续发展目标"};
-let key = sessionStorage.getItem("openalex-key") || "", status = null, nextResults = null, record = null, recordText = "", recordEntity = "works", edgeCursor = null, edgeDirection = "references", busy = false, detailRequest = 0, edgeRequest = 0;
+let key = sessionStorage.getItem("openalex-key") || "", status = null, nextResults = null, record = null, recordText = "", recordEntity = "works", edgeCursor = null, edgeDirection = "references", edgeScope = "record", currentVersionGroup = null, busy = false, detailRequest = 0, edgeRequest = 0;
 let capabilities = null, lastQuery = null, searchRevision = 0;
 const selectedWorks = new Set(), loadedWorks = new Set();
 const taxonomyControls = {domains:"domain-filter",fields:"field-filter",subfields:"subfield-filter"};
@@ -9,7 +9,7 @@ const directoryWorkControls = {...taxonomyControls,countries:"country-filter",la
 const hasDirectory = entity => capabilities?.small_directories?.entities?.includes(entity);
 const directoryValue = (entity,id) => taxonomyControls[entity] ? id.replace(/^https?:\/\/openalex\.org\//i,"") : id.split("/").pop();
 let taxonomyRevision=0;
-const stateFields = ["data-source","arxiv-category","arxiv-author","entity","query","search-field","search-scope","author-query","author-id-filter","institution-filter","language-filter","domain-filter","field-filter","subfield-filter","country-filter","license-filter","year","sort","topic-filter","primary-topic","source-filter","type-filter","earth-group","oa-only"];
+const stateFields = ["data-source","arxiv-category","arxiv-author","entity","query","search-field","search-scope","author-query","author-id-filter","institution-filter","author-affiliation-filter","language-filter","domain-filter","field-filter","subfield-filter","country-filter","license-filter","year","sort","topic-filter","primary-topic","source-filter","type-filter","earth-group","oa-only","fold-versions"];
 const fmt = n => Number(n).toLocaleString("zh-CN");
 function node(tag, text, cls) { const el = document.createElement(tag); if (text !== undefined) el.textContent = text; if (cls) el.className = cls; return el; }
 function button(text, action, cls = "secondary") { const el = node("button", text, cls); el.type = "button"; el.addEventListener("click", action); return el; }
@@ -63,12 +63,29 @@ function chooseEntity(entity) {
   if (status?.search_coverage?.entities?.[entity]?.ready === false) $("other-collections").open = true;
   $("search-scope").disabled = entity !== "works";
   const works = entity === "works";
+  const authors = entity === "authors";
+  const foldingReady = !!status?.version_groups?.search_folding;
   const entityReady = status?.search_coverage?.entities?.[entity]?.ready;
   if (hasDirectory(entity)) $("search-note").textContent="浏览已导入的小型实体目录；名称按字面子串匹配，不依赖文本索引。关联文献仍受已发布检索范围约束。";
   else if (entityReady === false) $("search-note").textContent = `${labels[entity]}尚未建立独立名称索引；仍可通过 OpenAlex ID 或适用的标识符查看完整记录。`;
-  else if (status?.search_ready) $("search-note").textContent = works ? "搜索当前已上线的文献范围；可固定选择广义地球科学。DOI 和 ID 定位覆盖全库。" : "在当前已上线的数据中检索名称；标识符定位覆盖全库。";
-  if(entity === "authors" && status?.search_coverage?.catalog_scopes?.authors) {const counts=status.search_coverage.catalog_counts?.authors;$("search-note").textContent="作者名称目录覆盖与已发布地学候选文献关联的作者；标识符详情仍覆盖全部已导入作者。"+(counts?`已索引 ${fmt(counts.indexed_entities)} / ${fmt(counts.selected_ids)} 个关联 ID，${fmt(counts.missing_entities)} 个缺少实体元数据。`:"");}
-  for (const el of [$("year"),$("author-query"),$("oa-only"),$("sort"),$("topic-filter"),$("primary-topic"),$("source-filter"),$("type-filter"),$("earth-group"),$("author-id-filter"),$("institution-filter"),$("language-filter"),...Object.values(taxonomyControls).map($),$("country-filter"),$("license-filter")]) el.disabled = !works;
+  else if (status?.search_ready) $("search-note").textContent = works ? "搜索当前已上线的文献范围；可固定选择广义地球科学，或选择全部已导入元数据配合精确/作者筛选。DOI 和 ID 定位覆盖全库。" : "在当前已上线的数据中检索名称；标识符定位覆盖全库。";
+  if(authors && status?.search_coverage?.catalog_scopes?.authors) {const counts=status.search_coverage.catalog_counts?.authors;$("search-note").textContent="作者名称目录覆盖与已发布地学候选文献关联的作者；支持按机构名称与两位国家代码筛选；标识符详情仍覆盖全部已导入作者。"+(counts?`已索引 ${fmt(counts.indexed_entities)} / ${fmt(counts.selected_ids)} 个关联 ID，${fmt(counts.missing_entities)} 个缺少实体元数据。`:"");}
+  for (const el of [$("year"),$("author-query"),$("oa-only"),$("sort"),$("topic-filter"),$("primary-topic"),$("source-filter"),$("type-filter"),$("earth-group"),$("author-id-filter"),$("language-filter"),...Object.values(taxonomyControls).map($),$("license-filter")]) el.disabled = !works;
+  $("institution-filter").disabled = !(works || authors);
+  $("country-filter").disabled = !(works || authors);
+  $("author-affiliation-label").hidden = !authors;
+  $("author-affiliation-filter").disabled = !authors;
+  if (!authors) $("author-affiliation-filter").value = "";
+  const foldBox = $("fold-versions");
+  if (foldBox) {
+    foldBox.disabled = !(works && foldingReady && $("data-source").value !== "arxiv");
+    if (foldBox.disabled) foldBox.checked = false;
+  }
+  const groupSortOpt = $("sort")?.querySelector('option[value="group_cited_by_groups:desc"]');
+  if (groupSortOpt) {
+    groupSortOpt.disabled = !(works && foldingReady && $("data-source").value !== "arxiv");
+    if (groupSortOpt.disabled && $("sort").value === "group_cited_by_groups:desc") $("sort").value = "";
+  }
   if (!works) { $("author-query").value = ""; $("year").value = ""; $("oa-only").checked = false; $("sort").value = ""; }
   for (const option of $("search-field").options) option.disabled = !works && !["all","title"].includes(option.value);
   if ($("search-field").selectedOptions[0].disabled) $("search-field").value = "all";
@@ -118,7 +135,18 @@ function card(r, entity) {
   const names = (r.authorships || []).slice(0,3).map(a=>a.author?.display_name).filter(Boolean);
   if (names.length) article.append(node("p", names.join(" · ") + (r.authorships.length > 3 ? " 等" : "")));
   if (r.primary_location?.source?.display_name) article.append(node("p",r.primary_location.source.display_name));
-  article.append(node("p",r.doi || (entity === "works" ? "源记录未提供 DOI" : r.id))); if (r.cited_by_count != null) article.append(node("span",`源被引数 ${fmt(r.cited_by_count)}`,"tag"));
+  article.append(node("p",r.doi || (entity === "works" ? "源记录未提供 DOI" : r.id)));
+  const tags = node("div", undefined, "result-tags");
+  if (r.cited_by_count != null) tags.append(node("span",`源被引数 ${fmt(r.cited_by_count)}`,"tag"));
+  if (r.citation_counts_summary?.dedup_cited_by_groups != null) tags.append(node("span",`去重被引 ${fmt(r.citation_counts_summary.dedup_cited_by_groups)}`,"tag dedup"));
+  if (r.version_group_summary?.state === "confirmed") {
+    const mCount = r.version_group_summary.members?.length;
+    const gCites = r.version_group_summary.group_cited_by_groups;
+    tags.append(node("span",`版本群${mCount ? " " + mCount + " 版" : ""}${gCites != null ? " · 群被引 " + fmt(gCites) : ""}`,"tag dedup"));
+  }
+  if (r.doi_conflict) tags.append(node("span","DOI 冲突","tag warn"));
+  if (r.preprint_warning) tags.append(node("span","疑似误标预印本","tag warn"));
+  if (tags.childNodes.length) article.append(tags);
   return article;
 }
 async function search(event, more = false) {
@@ -133,9 +161,15 @@ async function search(event, more = false) {
       if (id) { nextResults = null; $("more-results").hidden = true; chooseEntity(id.entity); await loadDetail(id.entity,id.value,id.scheme,true); return; }
       if (!hasDirectory(entity) && (value || $("author-query").value.trim() || $("earth-group").value) && (!status?.search_ready || status?.search_coverage?.entities?.[entity]?.ready === false)) throw new Error("文本检索尚未就绪，请输入 DOI 或 OpenAlex ID。全部原始字段均可在详情中查看。");
     }
-    if (!more && !hasDirectory(entity) && !Object.values(directoryWorkControls).some(id=>$(id).value.trim()) && !value && !$("author-query").value.trim() && !$("year").value.trim() && !$("oa-only").checked && !$("topic-filter").value.trim() && !$("source-filter").value.trim() && !$("type-filter").value && !$("author-id-filter").value.trim() && !$("institution-filter").value.trim() && !$("language-filter").value.trim() && !$("earth-group").value) throw new Error("请输入检索词、作者或筛选条件。");
+    if (!more && !hasDirectory(entity) && !Object.values(directoryWorkControls).some(id=>$(id).value.trim()) && !value && !$("author-query").value.trim() && !$("year").value.trim() && !$("oa-only").checked && !$("topic-filter").value.trim() && !$("source-filter").value.trim() && !$("type-filter").value && !$("author-id-filter").value.trim() && !$("institution-filter").value.trim() && !$("author-affiliation-filter").value.trim() && !$("language-filter").value.trim() && !$("earth-group").value) throw new Error("请输入检索词、作者或筛选条件。");
     const filters = [];
     if (entity === "works") { if ($("year").value.trim()) filters.push("year:"+$("year").value.trim()); if ($("oa-only").checked) filters.push("is_oa:true"); }
+    if (entity === "authors") {
+      const inst = $("institution-filter").value.trim().replace(/^https?:\/\/openalex\.org\//i, "");
+      if (inst) { if (!/^I\d+$/i.test(inst)) throw new Error("请从机构候选中选择，或直接填写机构 ID（I…）。"); filters.push("institution:" + inst.toUpperCase()); }
+      const country = $("country-filter").value.trim();
+      if (country) { if (!/^[A-Z]{2}$/i.test(country)) throw new Error("国家请填写两位代码，例如 US。"); filters.push("country:" + country.toUpperCase()); }
+    }
     if (entity === "works") {
       for (const [id,field,pattern] of [["topic-filter",$("primary-topic").checked ? "primary_topic" : "topic",/^T\d+$/i],["source-filter","source",/^S\d+$/i],["author-id-filter","author",/^A\d+$/i],["institution-filter","institution",/^I\d+$/i]]) {
         const value = $(id).value.trim().replace(/^https?:\/\/openalex\.org\//i, "");
@@ -154,14 +188,27 @@ async function search(event, more = false) {
       if ($("type-filter").value) filters.push("type:" + $("type-filter").value);
       if ($("earth-group").value) filters.push("earth_group:" + $("earth-group").value);
     }
-    const params = more ? {...nextResults.params,cursor:nextResults.cursor} : {search:value,search_scope:entity === "works" ? $("search-scope").value : "available",search_field:$("search-field").value,per_page:"20",select:"id,title,display_name,publication_year,doi,cited_by_count,type,authorships,primary_location,open_access,orcid,ror,country_code,last_known_institutions"};
-    if (!more) { if ($("author-query").value.trim()) params.author_search = $("author-query").value.trim(); if (filters.length) params.filter = filters.join(","); if ($("sort").value) params.sort = $("sort").value; }
+    const baseSelect = "id,title,display_name,publication_year,doi,cited_by_count,type,authorships,primary_location,open_access,orcid,ror,country_code,last_known_institutions";
+    const selectFields = (entity === "works" && status?.version_groups?.group_metrics_ready) ? baseSelect + ",version_group_summary,citation_counts_summary,doi_conflict,preprint_warning" : baseSelect;
+    const params = more ? {...nextResults.params,cursor:nextResults.cursor} : {search:value,search_scope:entity === "works" ? $("search-scope").value : "available",search_field:$("search-field").value,per_page:"20",select:selectFields};
+    if (!more) {
+      if ($("author-query").value.trim()) params.author_search = $("author-query").value.trim();
+      if (entity === "authors" && $("author-affiliation-filter").value.trim()) params.affiliation_search = $("author-affiliation-filter").value.trim();
+      if (filters.length) params.filter = filters.join(",");
+      if ($("sort").value) params.sort = $("sort").value;
+      if (entity === "works" && $("fold-versions")?.checked && !$("fold-versions").disabled) params.fold_versions = "true";
+    }
     const usedEntity = more ? nextResults.entity : entity;
     let route = more ? nextResults.route : `/v1/${usedEntity}`;
-    if (!more && !status?.search_ready && !value && !$("author-query").value.trim()) {
+    const explicitMetadata = !more && usedEntity === "works" && params.search_scope === "metadata";
+    if (explicitMetadata && (value || $("author-query").value.trim())) {
+      throw new Error("全部已导入元数据范围不支持全文关键词检索；请清空检索词或切回已上线范围。");
+    }
+    if ((!more && !status?.search_ready && !value && !$("author-query").value.trim()) || explicitMetadata) {
       route = `/${usedEntity}`;
-      delete params.search; delete params.search_scope; delete params.search_field;
-      const aliases = {year:"publication_year",is_oa:"open_access.is_oa",topic:"topics.id",primary_topic:"primary_topic.id",source:"locations.source.id",author:"authorships.author.id",institution:"authorships.institutions.id",language:"language"};
+      delete params.search; delete params.search_field;
+      if (!explicitMetadata) delete params.search_scope;
+      const aliases = {year:"publication_year",is_oa:"open_access.is_oa",topic:"topics.id",primary_topic:"primary_topic.id",source:"locations.source.id",author:"authorships.author.id",institution:"authorships.institutions.id",country:"authorships.institutions.country_code",language:"language"};
       if (params.filter) params.filter = params.filter.split(",").map(x=>{const [field,...rest]=x.split(":");return (aliases[field] || field)+":"+rest.join(":");}).join(",");
       if (params.sort) params.sort = params.sort.replace(/^year:/,"publication_year:");
     }
@@ -184,7 +231,7 @@ async function loadDetail(entity, value, scheme = "openalex", replaceResults = f
   try {
     const response = await request(`/v1/${entity}/lookup`,{scheme,identifier:value}); if (ticket !== detailRequest) return;
     if (response.ambiguous) { $("results").replaceChildren(...response.data.candidates.map(r=>card(r,entity))); $("result-count").textContent = "标识符对应多个记录"; return; }
-    record = response.data; recordText = response.text; recordEntity = entity; edgeCursor = null;
+    record = response.data; recordText = response.text; recordEntity = entity; edgeCursor = null; edgeScope = "record"; currentVersionGroup = null;
     if(replaceResults){$("results").replaceChildren(card(record,entity));$("result-count").textContent="1 条 · 精确定位";}
     updateSelection();
     renderDetail();
@@ -194,6 +241,7 @@ async function loadDetail(entity, value, scheme = "openalex", replaceResults = f
         if(ticket !== detailRequest) return;
         versionContext=group;
         if(group.state === "confirmed") {
+          currentVersionGroup = group;
           const preferred = group.preferred_openalex_id;
           if(preferPublication && preferred && record.id.split("/").pop() !== preferred) {
             await loadDetail("works",preferred,"openalex",false,false,group); return;
@@ -302,15 +350,25 @@ function relationExplanation(direction) {
   return `本文引用了哪些文献：${count === null ? "源记录未提供结构化参考文献列表" : `源记录包含 ${fmt(count)} 条参考标识`}。目标详情从全库元数据读取，不受地学文本索引范围限制。`;
 }
 function relations(pane) {
-  pane.replaceChildren();edgeCursor=null;edgeDirection="references";
+  pane.replaceChildren();edgeCursor=null;edgeDirection="references";edgeScope="record";
   const actions=node("div",undefined,"detail-actions relation-switch");actions.setAttribute("role","group");actions.setAttribute("aria-label","引用关系方向");
   for(const [value,label] of Object.entries(relationLabels)) {
     const b=button(value === "references" && referenceCount() !== null ? `${label} · ${fmt(referenceCount())}` : label,()=>{edgeDirection=value;edgeCursor=null;loadEdges(false);},"secondary");b.dataset.direction=value;b.setAttribute("aria-pressed",String(value === edgeDirection));actions.append(b);
   }
+  pane.append(actions);
+  if (currentVersionGroup?.state === "confirmed" && status?.version_groups?.group_metrics_ready) {
+    const scopeBar=node("div",undefined,"scope-switch");scopeBar.setAttribute("role","group");scopeBar.setAttribute("aria-label","引文口径");
+    scopeBar.append(node("span","引文口径：","subtle"));
+    for (const [val,lbl] of [["record","单记录 (record)"],["group","合并版本群 (group)"]]) {
+      const sb=button(lbl,()=>{edgeScope=val;edgeCursor=null;loadEdges(false);},"quiet");
+      sb.dataset.edgeScope=val;sb.setAttribute("aria-pressed",String(val===edgeScope));scopeBar.append(sb);
+    }
+    pane.append(scopeBar);
+  }
   const note=node("p",undefined,"relation-note");note.id="relation-note";
   const list=node("div",undefined,"edge-list");list.id="edge-list";list.setAttribute("aria-live","polite");
   const more=button("加载下一页",()=>loadEdges(true),"secondary wide");more.id="more-edges";more.hidden=true;
-  pane.append(actions,note,list,more);loadEdges(false);
+  pane.append(note,list,more);loadEdges(false);
 }
 function emptyRelations(direction) {
   const box=node("div",undefined,"relation-empty");
@@ -325,10 +383,13 @@ function emptyRelations(direction) {
   return box;
 }
 async function loadEdges(more) {
-  const ticket=++edgeRequest, direction=edgeDirection, id=record.id.split("/").pop(), params={select:"id,title,publication_year,doi,authorships,primary_location"};if(direction!=="related-works")params.per_page="20";if(more && edgeCursor) params.cursor=edgeCursor;
+  const ticket=++edgeRequest, direction=edgeDirection, scope=edgeScope, id=record.id.split("/").pop(), params={select:"id,title,publication_year,doi,authorships,primary_location"};
+  if(direction!=="related-works"){params.per_page="20";if(scope==="group")params.scope="group";}
+  if(more && edgeCursor) params.cursor=edgeCursor;
   const target=$("edge-list"), moreButton=$("more-edges");if(!target)return;moreButton.disabled=true;message();
   document.querySelectorAll("[data-direction]").forEach(b=>b.setAttribute("aria-pressed",String(b.dataset.direction===direction)));
-  $("relation-note").textContent=relationExplanation(direction);
+  document.querySelectorAll("[data-edge-scope]").forEach(b=>{b.disabled=direction==="related-works";b.setAttribute("aria-pressed",String(b.dataset.edgeScope===scope));});
+  $("relation-note").textContent=relationExplanation(direction)+(direction!=="related-works" && scope==="group" ? " 当前为版本群合并去重口径（scope=group）。" : "");
   if(!more){target.replaceChildren(node("p","正在读取"+relationLabels[direction]+"…","subtle"));moreButton.hidden=true;}
   target.setAttribute("aria-busy","true");
   try {
@@ -438,13 +499,18 @@ function updateSource() {
     if($("search-field").selectedOptions[0].disabled) $("search-field").value="all";
     $("sort").options[1].textContent="首次提交：从新到旧";
     $("sort").options[2].disabled=true;
-    if($("sort").value === "cited_by_count:desc") $("sort").value="";
+    if($("sort").options[3]) $("sort").options[3].disabled=true;
+    if($("fold-versions")) { $("fold-versions").disabled=true; $("fold-versions").checked=false; }
+    if(["cited_by_count:desc","group_cited_by_groups:desc"].includes($("sort").value)) $("sort").value="";
     $("query").placeholder="输入 arXiv 题名、作者或 arXiv ID";
     $("search-note").textContent="arXiv 独立检索；年份指 v1 首次提交年份。切换来源不会混合计数和排序。";
     $("coverage-note").textContent=status?.arxiv?.ready ? `arXiv ${fmt(status.arxiv.count)} 篇 · ${status.arxiv.min_year} 年及以后 · ${status.arxiv.release}` : "arXiv 来源尚未发布或不可用；OpenAlex 可继续使用。";
   } else {
     $("entity").disabled=false;$("advanced-filters").hidden=false;
     $("sort").options[1].textContent="年份：从新到旧";$("sort").options[2].disabled=false;
+    const foldingReady = !!status?.version_groups?.search_folding && $("entity").value === "works";
+    if($("sort").options[3]) $("sort").options[3].disabled=!foldingReady;
+    if($("fold-versions")) $("fold-versions").disabled=!foldingReady;
     $("query").placeholder="输入题名、DOI 或 OpenAlex ID";
   }
 }

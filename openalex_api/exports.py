@@ -108,6 +108,12 @@ def prepare(payload, meta):
             raise ValueError('conflicting select fields')
         plan['select'] = params.pop('select')
         selected({}, plan['select'])
+    if 'fold_versions' in params:
+        fv = str(params.pop('fold_versions')).strip().lower()
+        if fv in ('true', '1'):
+            raise ValueError('query exports preserve record-level stable ID ordering; omit fold_versions or select version_group_summary')
+        if fv not in ('false', '0', ''):
+            raise ValueError('fold_versions must be boolean')
     plan['query'] = dict(route=spec['route'],params=params)
     scope = params.get('search_scope', 'available')
     if spec['route'] == '/v1/works':
@@ -130,7 +136,13 @@ def prepare(payload, meta):
         if engine == 'metadata':
             # Validate sort even though bulk output has its own stable order.
             official.sort_fields('works', params.get('sort'))
-            plan.update(kind=engine, search_scope='metadata', where=official.where_sql(meta['generation'], 'works', filters))
+            where = official.where_sql(meta['generation'], 'works', filters)
+            from . import author_works_index
+            if author_works_index.is_ready(None, meta['generation']):
+                prefilter = author_works_index.prefilter_sql(meta['generation'], filters)
+                if prefilter:
+                    where = f'({prefilter}) AND ({where})'
+            plan.update(kind=engine, search_scope='metadata', where=where)
             return plan
         body = official_text.build('works', params, filters)
     require_search(meta, 'works')
@@ -202,8 +214,21 @@ def csv_record(record, columns):
             abstract_status = 'present' if text else 'missing'
         except ValueError:
             abstract_status = 'invalid'
-    derived = dict(title=record.get('title') or record.get('display_name'), abstract_status=abstract_status, authors=[a.get('author') or {} for a in record.get('authorships') or []], abstract=text,
-                   source=source, is_oa=oa.get('is_oa'), oa_status=oa.get('oa_status'), oa_url=oa.get('oa_url'))
+    vg = record.get('version_group_summary') or {}
+    cc = record.get('citation_counts_summary') or {}
+    derived = dict(
+        title=record.get('title') or record.get('display_name'),
+        abstract_status=abstract_status,
+        authors=[a.get('author') or {} for a in record.get('authorships') or []],
+        abstract=text,
+        source=source,
+        is_oa=oa.get('is_oa'),
+        oa_status=oa.get('oa_status'),
+        oa_url=oa.get('oa_url'),
+        dedup_cited_by_groups=cc.get('dedup_cited_by_groups'),
+        group_cited_by_groups=vg.get('group_cited_by_groups'),
+        version_group_state=vg.get('state'),
+    )
     if record.get('source') == 'arxiv':
         derived.update(authors=record.get('authors'), abstract=record.get('abstract'), abstract_status='present' if record.get('abstract') else 'missing', source='arxiv', is_oa=None, oa_status=None, oa_url=record.get('url'))
     values = []
@@ -345,7 +370,21 @@ def run(job):
                     writer = csv.writer(streams['csv'][0]) if 'csv' in streams else None
                     if writer:
                         writer.writerow(plan['csv_fields'])
+                    from .api import VIRTUAL_WORK_FIELDS, enrich_works, requested_virtual_fields
+                    csv_cols = set(plan.get('csv_fields') or ())
+                    needed_virtual = set(requested_virtual_fields(plan.get('select')))
+                    needed_virtual.update(csv_cols & VIRTUAL_WORK_FIELDS)
+                    if 'dedup_cited_by_groups' in csv_cols:
+                        needed_virtual.add('citation_counts_summary')
+                    if {'group_cited_by_groups', 'version_group_state'} & csv_cols:
+                        needed_virtual.add('version_group_summary')
+                    virtual_select = ','.join(sorted(needed_virtual)) if (needed_virtual and plan.get('source', 'openalex') == 'openalex') else ''
                     while batch:
+                        if virtual_select:
+                            from .model import canonical_id
+                            docs_map = {canonical_id(rec['id']): rec for _, rec in batch if rec.get('id')}
+                            enriched = enrich_works(backend, docs_map, virtual_select)
+                            batch = [(cur, enriched.get(canonical_id(rec['id']), rec)) for cur, rec in batch]
                         for cursor, record in batch:
                             from .model import doi
                             if 'jsonl.gz' in streams:

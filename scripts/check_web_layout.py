@@ -79,7 +79,22 @@ def main():
             data = records[params['identifier'][0]]
         elif path == '/v1/works':
             state['work_filters'].append(params.get('filter',[''])[0])
-            data = {'results': list(records.values()), 'meta': {'count': 3}}
+            state['last_work_params'] = params
+            res = []
+            for r in records.values():
+                item = dict(r)
+                if status.get('version_groups', {}).get('group_metrics_ready'):
+                    item['citation_counts_summary'] = {'dedup_cited_by_groups': 42}
+                    item['version_group_summary'] = {'state': 'confirmed', 'members': ['W1', 'W2'], 'group_cited_by_groups': 42}
+                    if r['id'].endswith('/W1'):
+                        item['preprint_warning'] = True
+                    if r['id'].endswith('/W2'):
+                        item['doi_conflict'] = True
+                res.append(item)
+            data = {'results': res, 'meta': {'count': 3}}
+        elif path == '/v1/authors':
+            state['last_author_params'] = params
+            data = {'results': [{'id': 'https://openalex.org/A1', 'display_name': 'A. Author', 'country_code': 'US'}], 'meta': {'count': 1}}
         elif path.endswith('/references'):
             if state['failure']:
                 route.fulfill(status=503, json={'detail': 'Synthetic unavailable'})
@@ -256,6 +271,33 @@ def main():
             page.set_viewport_size({'width':width,'height':1000})
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             page.screenshot(path=str(args.output/f'version-candidates-{width}.png'),full_page=True)
+        # v0.8 UI controls: search folding, group citation sort, diagnostic tags, scope=group, author filters
+        status['version_groups']={'ready':True,'search_folding':True,'group_metrics_ready':True}
+        page.reload();page.wait_for_load_state('networkidle')
+        page.locator('#fold-versions').check()
+        page.locator('#sort').select_option('group_cited_by_groups:desc')
+        page.locator('#query').fill('weather')
+        page.locator('#search-button').click()
+        assert state.get('last_work_params', {}).get('fold_versions') == ['true']
+        assert state.get('last_work_params', {}).get('sort') == ['group_cited_by_groups:desc']
+        expect(page.locator('#results')).to_contain_text('去重被引 42')
+        expect(page.locator('#results')).to_contain_text('DOI 冲突')
+        expect(page.locator('#results')).to_contain_text('疑似误标预印本')
+        page.locator('#results .title-button').first.click()
+        page.get_by_role('tab', name='引用关系').click()
+        page.get_by_role('button', name='合并版本群 (group)').click()
+        expect(page.locator('#relation-note')).to_contain_text('scope=group')
+        page.locator('#entity').select_option('authors')
+        page.locator('#advanced-filters>summary').click()
+        page.locator('#author-affiliation-filter').fill('MIT')
+        page.locator('#country-filter').fill('US')
+        page.locator('#query').fill('Author')
+        page.locator('#search-button').click()
+        assert state.get('last_author_params', {}).get('affiliation_search') == ['MIT']
+        assert 'country:US' in (state.get('last_author_params', {}).get('filter') or [''])[0]
+        for width in [1440,1024,760,390]:
+            page.set_viewport_size({'width':width,'height':1000})
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert not errors, errors
         browser.close()
     result = {'passed': True, 'widths': [1440, 1024, 760, 390], 'synthetic_only': True,

@@ -122,13 +122,10 @@ def backend_snapshot(canary=False):
     from .config import config
 
     c = config()
+    engine = c.get("search_engine", "opensearch")
     paths = {
-        "opensearch": (
-            c["os_url"]
-            + "/_nodes/stats/jvm,process,thread_pool,breaker,indices?filter_path=nodes.*.jvm.mem,nodes.*.jvm.gc,nodes.*.process.open_file_descriptors,nodes.*.process.max_file_descriptors,nodes.*.thread_pool,nodes.*.breakers,nodes.*.indices.merges,nodes.*.indices.indexing",
-            {},
-        ),
         "clickhouse": (
+            "GET",
             c["ch_url"],
             {
                 "auth": ("api_reader", c["ch_reader_password"]),
@@ -138,16 +135,33 @@ def backend_snapshot(canary=False):
             },
         ),
     }
+    if canary or engine == "opensearch":
+        paths["opensearch"] = (
+            "GET",
+            c["os_url"]
+            + "/_nodes/stats/jvm,process,thread_pool,breaker,indices?filter_path=nodes.*.jvm.mem,nodes.*.jvm.gc,nodes.*.process.open_file_descriptors,nodes.*.process.max_file_descriptors,nodes.*.thread_pool,nodes.*.breakers,nodes.*.indices.merges,nodes.*.indices.indexing",
+            {},
+        )
+    elif engine == "manticore":
+        m_url = c.get("manticore_url", "http://127.0.0.1:19308") + "/sql?mode=raw"
+        paths["manticore_status"] = ("POST", m_url, {"data": {"query": "SHOW STATUS"}})
+        paths["manticore_tables"] = ("POST", m_url, {"data": {"query": "SHOW TABLES"}})
     if canary:
         paths["canary"] = (
-            "http://127.0.0.1:19201/_nodes/stats/jvm,process,thread_pool,breaker,indices?filter_path=nodes.*.jvm.mem,nodes.*.jvm.gc,nodes.*.process,nodes.*.thread_pool,nodes.*.breakers,nodes.*.indices.merges,nodes.*.indices.indexing", {})
+            "GET",
+            "http://127.0.0.1:19201/_nodes/stats/jvm,process,thread_pool,breaker,indices?filter_path=nodes.*.jvm.mem,nodes.*.jvm.gc,nodes.*.process,nodes.*.thread_pool,nodes.*.breakers,nodes.*.indices.merges,nodes.*.indices.indexing",
+            {},
+        )
         paths["canary_shards"] = (
-            "http://127.0.0.1:19201/_cat/shards?format=json&h=index,shard,prirep,state,docs,store", {})
+            "GET",
+            "http://127.0.0.1:19201/_cat/shards?format=json&h=index,shard,prirep,state,docs,store",
+            {},
+        )
     result = {}
     with httpx.Client(timeout=3, trust_env=False) as client:
-        for name, (url, options) in paths.items():
+        for name, (method, url, options) in paths.items():
             try:
-                with client.stream("GET", url, **options) as response:
+                with client.stream(method, url, **options) as response:
                     body = bytearray()
                     for chunk in response.iter_bytes():
                         body.extend(chunk)
@@ -191,6 +205,14 @@ def incident(kind, context=None, stacks=False):
         # Bounded tails survive subsequent service log rotation; exclude config and raw data.
         logs = sorted((ROOT / "var/log").glob("*.log"))[:12]
         logs += [ROOT / "var/log/resources.jsonl"]
+        try:
+            from .manticore_engine import runtime_root
+
+            m_log = runtime_root() / "searchd.log"
+            if m_log.is_file():
+                logs.append(m_log)
+        except Exception:
+            pass
         logs += list((ROOT / "var/log/opensearch-engine").glob("*.log"))[:4]
         logs += [ROOT / "var/engines/opensearch-3.3.2/logs/gc.log"]
         logs += list(

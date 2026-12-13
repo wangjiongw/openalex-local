@@ -45,15 +45,18 @@ def decide(free, rss, *, large=False, additional=0, temporary=0, policy=None):
         if free < additional + temporary + policy["min_free_gib"] * GiB:
             return "disk-reserve"
         return "memory-budget" if rss >= policy["memory_gib"] * GiB else None
-    if free < 300 * GiB:
+    emergency_gib = int(policy.get("disk_emergency_gib", 300)) if policy else 300
+    pause_gib = int(policy.get("disk_pause_gib", 500)) if policy else 500
+    admission_gib = max(pause_gib + 200, 700)
+    if free < emergency_gib * GiB:
         return "disk-emergency"
     if rss >= 960 * GiB:
         return "memory-emergency"
-    if free < 500 * GiB:
+    if free < pause_gib * GiB:
         return "disk-pause"
     if rss >= 896 * GiB:
         return "memory-pause"
-    if large and (free < 700 * GiB or free < additional + temporary + 500 * GiB):
+    if large and (free < admission_gib * GiB or free < additional + temporary + pause_gib * GiB):
         return "disk-admission"
     return None
 
@@ -241,32 +244,81 @@ def phase(g, name, additional=0, temporary=0):
 
 
 def monitor_tick():
-    """Only owned project workloads are paused/stopped; one disk-only recovery attempt."""
+    """Only owned project workloads are paused/stopped; online serving engines stay up by default."""
+    import logging
     from . import manage
     from .config import config
 
-    if config().get("execution_profile") != "throughput96":
+    cfg = config()
+    if cfg.get("execution_profile") != "throughput96":
         return
     sample = manage.resource_status()
-    reason = decide(sample["disk_free_bytes"], sample["total_rss_bytes"])
+    reason = decide(sample["disk_free_bytes"], sample["total_rss_bytes"], policy=cfg)
+    alert_path = ROOT / "var/run/resource-alerts.json"
     if reason == "disk-emergency":
-        # Native snapshots and engine merges continue after a Python controller exits.
-        # Stop only identity-registered project services at the emergency floor.
+        stopped_jobs = []
+        engines_stopped = []
+        # Stop owned background writers and batch exporters first.
         for name, row in sample.get("services", {}).items():
-            if row.get("running") and name.startswith(
-                ("recover-", "build-", "import-", "audit-", "verify-", "diagnose-storage-")
+            if row.get("running") and (
+                name.startswith(
+                    (
+                        "recover-",
+                        "build-",
+                        "import-",
+                        "audit-",
+                        "verify-",
+                        "diagnose-storage-",
+                        "export-earth-",
+                        "catalog-search-",
+                        "pipeline-search-",
+                    )
+                )
+                or name == "export-worker"
             ):
                 generation = (
                     name[len("diagnose-storage-") :]
                     if name.startswith("diagnose-storage-")
-                    else name.split("-", 1)[1]
+                    else name.split("-", 1)[1] if "-" in name else ""
                 )
-                if (ROOT / "var/generations" / generation / "generation.json").exists():
+                if generation and (ROOT / "var/generations" / generation / "generation.json").exists():
                     request_pause(generation, reason)
-                manage.stop(name)
-        for name in ("canary", "opensearch", "clickhouse"):
-            if sample.get("services", {}).get(name, {}).get("running"):
-                manage.stop(name)
+                manage.stop(name, reason="disk-emergency")
+                stopped_jobs.append(name)
+        stop_engines = bool(cfg.get("disk_emergency_stop_engines", False))
+        if stop_engines:
+            for name in ("canary", "opensearch", "clickhouse"):
+                if sample.get("services", {}).get(name, {}).get("running"):
+                    manage.stop(name, reason="disk-emergency")
+                    engines_stopped.append(name)
+        logging.getLogger(__name__).error(
+            "Disk emergency triggered: free_gib=%.2f stopped_jobs=%s engines_stopped=%s engines_preserved=%s",
+            sample["disk_free_bytes"] / GiB,
+            stopped_jobs,
+            engines_stopped,
+            not stop_engines,
+        )
+        atomic_json(
+            alert_path,
+            dict(
+                active=True,
+                reason=reason,
+                time=time.time(),
+                disk_free_bytes=sample["disk_free_bytes"],
+                threshold_bytes=int(cfg.get("disk_emergency_gib", 300)) * GiB,
+                stopped_jobs=stopped_jobs,
+                engines_stopped=engines_stopped,
+                engines_preserved=not stop_engines,
+            ),
+        )
+    elif reason is None and alert_path.exists():
+        try:
+            prior = json.loads(alert_path.read_text())
+            if prior.get("active"):
+                prior.update(active=False, resolved_at=time.time(), disk_free_bytes=sample["disk_free_bytes"])
+                atomic_json(alert_path, prior)
+        except (OSError, ValueError):
+            pass
     for p in (ROOT / "var/generations").glob("*/execution-run.json"):
         g = p.parent.name
         controller = manage.identity(manage.state_path("recover-" + g))

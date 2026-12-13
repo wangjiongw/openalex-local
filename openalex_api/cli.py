@@ -86,6 +86,20 @@ def main():
         q.add_argument("--remote-client", action="store_true")
     s.add_parser("inventory")
     s.add_parser("doctor")
+    q = s.add_parser("config", help="configuration validation and audit")
+    q.add_argument("action", choices=["audit"])
+    q = s.add_parser("state", help="runtime state maintenance under var/run")
+    q.add_argument("action", choices=["prune"])
+    q.add_argument("--apply", action="store_true", help="archive stopped non-core job state files")
+    q = s.add_parser("index", help="derived ClickHouse index builders and status (v0.7/v0.8)")
+    q.add_argument("target", choices=["author-works", "group-metrics", "dedup-citations", "group-rank"])
+    q.add_argument("action", choices=["build", "status"])
+    q.add_argument("--generation")
+    q.add_argument("--release")
+    q.add_argument("--chunk-size", type=int)
+    q.add_argument("--max-chunks", type=int)
+    q.add_argument("--batch-size", type=int)
+    q.add_argument("--max-batches", type=int)
     q = s.add_parser("manticore")
     q.add_argument("args", nargs=argparse.REMAINDER)
     for name in ("search-qualify", "search-build", "search-validate", "search-publish", "search-disable", "search-status"):
@@ -215,6 +229,91 @@ def main():
         if a.command in ("snapshot", "engines", "pipeline", "verify", "restore", "adopt"):
             from .community_cli import execute
             emit(execute(a))
+            return
+        if a.command == "config":
+            from .config import audit_config
+
+            report = audit_config()
+            emit(report)
+            if not report["ok"]:
+                raise SystemExit(1)
+            return
+        if a.command == "state":
+            emit(manage.prune_state(apply=a.apply))
+            return
+        if a.command == "index":
+            from .backend import Backend
+            from .config import active
+
+            if a.action == "build" and config().get("adopted_from"):
+                raise ValueError("adopted read-only workspaces cannot build derived indexes")
+            if a.target == "author-works":
+                from . import author_works_index
+
+                g = a.generation or active()["generation"]
+                p = author_works_index.progress_path(g)
+                if a.action == "status":
+                    emit(json.loads(p.read_text()) if p.exists() else {"generation": g, "state": "absent", "ready": False})
+                else:
+                    b = Backend(writer=True)
+                    try:
+                        kwargs = {}
+                        if a.chunk_size is not None:
+                            kwargs["chunk_size"] = a.chunk_size
+                        if a.max_chunks is not None:
+                            kwargs["max_chunks"] = a.max_chunks
+                        emit(author_works_index.build(b, g, **kwargs))
+                    finally:
+                        b.close()
+            elif a.target == "group-metrics":
+                from . import version_metrics, versions_reader
+
+                rel = a.release or versions_reader.published()["release"]
+                p = ROOT / "var/versions" / rel / "group-metrics-progress.json"
+                if a.action == "status":
+                    emit(json.loads(p.read_text()) if p.exists() else {"release": rel, "state": "absent", "ready": False})
+                else:
+                    b = Backend(writer=True)
+                    try:
+                        kwargs = {}
+                        if a.batch_size is not None:
+                            kwargs["batch_size"] = a.batch_size
+                        if a.max_batches is not None:
+                            kwargs["max_batches"] = a.max_batches
+                        emit(version_metrics.build_group_metrics(b, rel, **kwargs))
+                    finally:
+                        b.close()
+            elif a.target == "dedup-citations":
+                from . import work_dedup_metrics, versions_reader
+
+                rel = a.release or versions_reader.published()["release"]
+                p = work_dedup_metrics.progress_path(rel)
+                if a.action == "status":
+                    emit(json.loads(p.read_text()) if p.exists() else {"release": rel, "state": "absent", "ready": False})
+                else:
+                    b = Backend(writer=True)
+                    try:
+                        kwargs = {}
+                        if a.chunk_size is not None:
+                            kwargs["chunk_size"] = a.chunk_size
+                        if a.max_chunks is not None:
+                            kwargs["max_chunks"] = a.max_chunks
+                        emit(work_dedup_metrics.build(b, rel, **kwargs))
+                    finally:
+                        b.close()
+            elif a.target == "group-rank":
+                from . import work_dedup_metrics, versions_reader
+
+                rel = a.release or versions_reader.published()["release"]
+                p = ROOT / "var/versions" / rel / "work-group-rank-progress.json"
+                if a.action == "status":
+                    emit(json.loads(p.read_text()) if p.exists() else {"release": rel, "state": "absent", "ready": False})
+                else:
+                    b = Backend(writer=True)
+                    try:
+                        emit(work_dedup_metrics.build_work_group_rank(b, rel))
+                    finally:
+                        b.close()
             return
         if a.command == 'versions':
             from . import versions_reader
@@ -445,7 +544,8 @@ def main():
 
             emit({"diagnostic_path": incident("manual", stacks=a.stacks)})
         elif a.command == "doctor":
-            import fcntl, platform, os
+            import fcntl, platform, os, resource
+            from .config import audit_config
 
             with ingest.lock(ROOT / "var/run/doctor.lock"):
                 with ingest.local_lock_path(ROOT / "var/run/doctor.lock").open(
@@ -456,17 +556,39 @@ def main():
                         locked = False
                     except BlockingIOError:
                         locked = True
+            cfg = config()
+            soft_nofile, hard_nofile = resource.getrlimit(resource.RLIMIT_NOFILE)
+            min_nofile = int(cfg.get("min_nofile_warning", 32768))
+            engine = cfg.get("search_engine", "manticore")
+            active_services = [
+                v for v in manage.SERVICES
+                if not (engine == "manticore" and v == "opensearch")
+                and not (engine == "opensearch" and v == "manticore")
+            ]
+            rec_path = ROOT / "var/run/manticore-recovery.json"
+            alert_path = ROOT / "var/run/resource-alerts.json"
             emit(
                 dict(
+                    application_version=__import__("openalex_api").__version__,
                     architecture=platform.machine(),
                     python=sys.version,
                     cpus=len(os.sched_getaffinity(0)),
                     vm_max_map_count=Path("/proc/sys/vm/max_map_count")
                     .read_text()
                     .strip(),
+                    nofile=dict(
+                        soft=soft_nofile,
+                        hard=hard_nofile,
+                        min_recommended=min_nofile,
+                        ok=soft_nofile >= min_nofile,
+                    ),
                     file_lock_exclusion=locked,
+                    config_audit=audit_config(cfg),
+                    version_drift=manage.version_drift(),
+                    manticore_recovery=json.loads(rec_path.read_text()) if rec_path.exists() else None,
+                    resource_alerts=json.loads(alert_path.read_text()) if alert_path.exists() else None,
                     resources=manage.resource_status(),
-                    backends={v: manage.health(v) for v in manage.SERVICES},
+                    backends={v: manage.health(v) for v in active_services},
                 )
             )
         elif a.command in ["start", "stop", "restart"]:
@@ -518,9 +640,13 @@ def main():
                     active_data.update(
                         complete=meta.get("complete", False), mode=meta["mode"]
                     )
+                alert_path = ROOT / "var/run/resource-alerts.json"
                 emit(
                     manage.resource_status()
                     | {
+                        "application_version": __import__("openalex_api").__version__,
+                        "version_drift": manage.version_drift(),
+                        "resource_alerts": json.loads(alert_path.read_text()) if alert_path.exists() else None,
                         "health": {v: manage.health(v) for v in manage.SERVICES},
                         "active_generation": active_data,
                     }

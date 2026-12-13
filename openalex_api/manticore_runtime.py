@@ -1,11 +1,13 @@
 """Run the local engine and restore the published build after loss of Pod storage."""
+import os
 import signal
 import subprocess
+import threading
 import time
 
 from .config import ROOT, generation_path, atomic_json, config
 from .earth_control import read_json
-from .manticore_engine import Client, engine_config
+from .manticore_engine import Client, engine_config, runtime_root
 from .manticore_build import restore
 from .search_versions import active, build_path
 
@@ -16,7 +18,6 @@ def configure_queries(client):
         raise ValueError("manticore_max_threads_per_query must be a nonnegative integer")
     # Bound per-query fan-out so concurrent searches can share the engine worker pool.
     client.sql("SET GLOBAL max_threads_per_query=" + str(threads))
-
 
 
 def configure_workers(path):
@@ -32,7 +33,58 @@ def configure_workers(path):
     path.write_text(text.replace(original, f" threads = {threads}\n"))
 
 
-def recover_published():
+def configure_logging(path):
+    """Apply runtime-only logging preferences without altering signature-pinned manticore_engine.py."""
+    cfg = config()
+    if cfg.get("manticore_query_log", False):
+        return
+    text = path.read_text()
+    cleaned = "\n".join(line for line in text.splitlines() if not line.strip().startswith("query_log =")) + "\n"
+    if cleaned != text:
+        path.write_text(cleaned)
+
+
+def rotate_logs_once(runtime_dir, max_bytes, pid=None, backups=3):
+    """Rotate oversized Manticore logs and signal searchd via SIGUSR1 to reopen files."""
+    rotated = []
+    if max_bytes <= 0:
+        return rotated
+    for name in ("searchd.log", "query.log"):
+        log_path = runtime_dir / name
+        try:
+            if not log_path.is_file() or log_path.stat().st_size <= max_bytes:
+                continue
+        except OSError:
+            continue
+        for idx in range(backups, 1, -1):
+            src = runtime_dir / f"{name}.{idx - 1}"
+            dst = runtime_dir / f"{name}.{idx}"
+            if src.exists():
+                try:
+                    src.replace(dst)
+                except OSError:
+                    pass
+        try:
+            log_path.replace(runtime_dir / f"{name}.1")
+            rotated.append(name)
+        except OSError:
+            pass
+    if rotated and pid:
+        try:
+            os.kill(pid, signal.SIGUSR1)
+        except OSError:
+            pass
+    return rotated
+
+
+def _log_rotation_loop(proc, runtime_dir, max_bytes, stop_event):
+    while not stop_event.wait(30):
+        if proc.poll() is not None:
+            return
+        rotate_logs_once(runtime_dir, max_bytes, pid=proc.pid)
+
+
+def recover_published(manticore_pid=None):
     pointer = ROOT / "var/active.json"
     if not pointer.exists():
         return
@@ -43,7 +95,14 @@ def recover_published():
     if not manifest or manifest.get("engine") != "manticore":
         return
     state_path = ROOT / "var/run/manticore-recovery.json"
-    state = dict(state="restoring", build=manifest["build"], started=time.time(), restored=0)
+    state = dict(
+        state="restoring",
+        build=manifest["build"],
+        started=time.time(),
+        restored=0,
+        manticore_pid=manticore_pid,
+        app_version=__import__("openalex_api").__version__,
+    )
     atomic_json(state_path, state)
     client = Client(timeout=600)
     try:
@@ -65,13 +124,24 @@ def main():
     from .manticore_formats import engine_env
     conf, binary = engine_config()
     configure_workers(conf)
+    configure_logging(conf)
     env = engine_env()
     version = subprocess.check_output([str(binary), "--version"], env=env, text=True)
     if "(secondary " not in version or "(columnar " not in version:
         raise RuntimeError("Manticore secondary/columnar modules did not load")
     proc = subprocess.Popen([str(binary), "--config", str(conf), "--nodetach"], env=env)
+    stop_event = threading.Event()
+    max_bytes = int(config().get("manticore_log_max_bytes", 64 * 1024**2))
+    threading.Thread(
+        target=_log_rotation_loop,
+        args=(proc, runtime_root(), max_bytes, stop_event),
+        daemon=True,
+    ).start()
+
     def stop(signum, frame):
+        stop_event.set()
         raise SystemExit(0)
+
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     try:
@@ -90,11 +160,12 @@ def main():
             configure_queries(client)
         finally:
             client.close()
-        recover_published()
+        recover_published(manticore_pid=proc.pid)
         from .arxiv_pipeline import recover as recover_arxiv
         recover_arxiv()
         raise SystemExit(proc.wait())
     finally:
+        stop_event.set()
         if proc.poll() is None:
             proc.terminate()
             proc.wait(timeout=30)

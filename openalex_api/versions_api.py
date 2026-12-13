@@ -3,10 +3,10 @@ import json
 
 from fastapi import HTTPException
 
-from . import versions_reader as pipeline
+from . import config as _config_mod, hot_cache, versions_reader as pipeline
 from .version_groups import group_id, notice
 from .model import canonical_id
-from .backend import sql_string
+from .backend import Backend, sql_string
 
 
 def current():
@@ -19,36 +19,50 @@ def group(backend, value, manifest=None):
     from . import version_metrics
     value=group_id(value)
     m=manifest or current()
-    rows=backend.ch(f'SELECT payload FROM {pipeline.table(m)}.groups FINAL WHERE id={sql_string(value)} FORMAT JSONEachRow')
-    if not rows:raise HTTPException(404,'version group not found in this relationship release')
-    result=json.loads(rows[0]['payload'])
-    found=backend.details(m['generation'],'works',result['members'])
-    if set(found)!=set(result['members']):raise HTTPException(503,'version group target unavailable')
-    metrics=version_metrics.group_metrics_for(backend,[value],m).get(value)
-    out=dict(relationship_release=m['release'],generation=m['generation'],**result,
-             records=[dict(openalex_id=k,record=found[k]) for k in result['members']],
-             bibliography='references, OA, authors and citation counts belong to each selected record; deduplicated group_metrics are derived separately when materialized')
-    if metrics:
-        out['metrics']=metrics
-        if metrics.get('preferred_openalex_id'):
-            out['original_preferred_openalex_id']=out.get('preferred_openalex_id')
-            out['preferred_openalex_id']=metrics['preferred_openalex_id']
-    return out
+
+    def _load():
+        rows=backend.ch(f'SELECT payload FROM {pipeline.table(m)}.groups FINAL WHERE id={sql_string(value)} FORMAT JSONEachRow')
+        if not rows:raise HTTPException(404,'version group not found in this relationship release')
+        result=json.loads(rows[0]['payload'])
+        found=backend.details(m['generation'],'works',result['members'])
+        if set(found)!=set(result['members']):raise HTTPException(503,'version group target unavailable')
+        metrics=version_metrics.group_metrics_for(backend,[value],m).get(value)
+        out=dict(relationship_release=m['release'],generation=m['generation'],**result,
+                 records=[dict(openalex_id=k,record=found[k]) for k in result['members']],
+                 bibliography='references, OA, authors and citation counts belong to each selected record; deduplicated group_metrics are derived separately when materialized')
+        if metrics:
+            out['metrics']=metrics
+            if metrics.get('preferred_openalex_id'):
+                out['original_preferred_openalex_id']=out.get('preferred_openalex_id')
+                out['preferred_openalex_id']=metrics['preferred_openalex_id']
+        return out
+
+    cap = int(_config_mod.cached_config().get('hot_cache_meta_entries', 8000)) if isinstance(backend, Backend) else 0
+    if cap > 0:
+        return hot_cache.get_meta(('version_group', str(_config_mod.ROOT), m['generation'], m['release'], value), cap, _load)
+    return _load()
 
 
 def work(backend, value):
     key=canonical_id(value)
     if not key or not key.startswith('W'):raise ValueError('expected OpenAlex work ID')
     m=current()
-    found=backend.details(m['generation'],'works',[key])
-    if key not in found:raise HTTPException(404,'work not present')
-    rows=backend.ch(f'SELECT group_id FROM {pipeline.table(m)}.members FINAL WHERE id={sql_string(key)} FORMAT JSONEachRow')
-    base=dict(relationship_release=m['release'],generation=m['generation'],requested_openalex_id=key,requested_record=found[key],automatic_display_allowed=not notice(found[key]))
-    if m.get('schema',1)==2:
-        coverage=backend.ch(f'SELECT payload FROM {pipeline.table(m)}.coverage FINAL WHERE id={sql_string(key)} FORMAT JSONEachRow')
-        base['processing_state']=json.loads(coverage[0]['payload'])['state'] if coverage else 'not_processed'
-    if not rows:return base|dict(state='unmatched',group_id=None,members=[],preferred_openalex_id=None,evidence=[])
-    return group(backend,rows[0]['group_id'],m)|base
+
+    def _load():
+        found=backend.details(m['generation'],'works',[key])
+        if key not in found:raise HTTPException(404,'work not present')
+        rows=backend.ch(f'SELECT group_id FROM {pipeline.table(m)}.members FINAL WHERE id={sql_string(key)} FORMAT JSONEachRow')
+        base=dict(relationship_release=m['release'],generation=m['generation'],requested_openalex_id=key,requested_record=found[key],automatic_display_allowed=not notice(found[key]))
+        if m.get('schema',1)==2:
+            coverage=backend.ch(f'SELECT payload FROM {pipeline.table(m)}.coverage FINAL WHERE id={sql_string(key)} FORMAT JSONEachRow')
+            base['processing_state']=json.loads(coverage[0]['payload'])['state'] if coverage else 'not_processed'
+        if not rows:return base|dict(state='unmatched',group_id=None,members=[],preferred_openalex_id=None,evidence=[])
+        return group(backend,rows[0]['group_id'],m)|base
+
+    cap = int(_config_mod.cached_config().get('hot_cache_meta_entries', 8000)) if isinstance(backend, Backend) else 0
+    if cap > 0:
+        return hot_cache.get_meta(('version_work', str(_config_mod.ROOT), m['generation'], m['release'], key), cap, _load)
+    return _load()
 
 
 def candidates(backend, value, release=None, cursor=None, per_page=25):

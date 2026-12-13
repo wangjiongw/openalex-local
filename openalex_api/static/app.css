@@ -31,3 +31,7 @@ main{max-width:1680px;margin:auto;padding:24px 3vw 48px}.intro{display:flex;just
 .version-controls button {white-space:normal;text-align:left;max-width:100%;}
 .version-controls [aria-pressed="true"] {font-weight:700;border-width:2px;}
 .version-group pre {max-height:240px;overflow:auto;white-space:pre-wrap;}
+.tag.warn {background:#fff2e8;color:#9a3412;border-color:#fdba74;}
+.tag.dedup {background:#eef6ff;color:#1d4ed8;border-color:#bfdbfe;}
+.scope-switch {display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0;}
+.result-tags {display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;}

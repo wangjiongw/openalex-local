@@ -41,3 +41,41 @@ def test_authentication_flag_rejects_non_boolean_values(monkeypatch, value):
     monkeypatch.setattr(Path,'read_text',lambda _:json.dumps({'auth_required':value}))
     with pytest.raises(ValueError,match='auth_required must be a boolean'):
         cfg.config()
+
+
+def test_cached_config_hits_cache_and_invalidates_on_atomic_write(tmp_path, monkeypatch):
+    monkeypatch.setattr(cfg, 'ROOT', tmp_path)
+    cfg.clear_config_cache()
+    cfg.atomic_json(tmp_path / 'config/local.json', {'port': 8088, 'api_keys': ['k1'], 'config_cache_ttl': 60.0})
+    first = cfg.cached_config()
+    assert first['port'] == 8088
+    # Mutating returned copy must not pollute cache
+    first['port'] = 9999
+    assert cfg.cached_config()['port'] == 8088
+    # atomic_json invalidates cache immediately
+    cfg.atomic_json(tmp_path / 'config/local.json', {'port': 8091, 'api_keys': ['k1'], 'config_cache_ttl': 60.0})
+    assert cfg.cached_config()['port'] == 8091
+
+
+def test_audit_config_flags_errors_and_deprecated_keys(tmp_path, monkeypatch):
+    monkeypatch.setattr(cfg, 'ROOT', tmp_path)
+    raw = {
+        'port': 8088,
+        'api_workers': 4,
+        'qps': 10,
+        'concurrency': 0,
+        'search_engine': 'manticore',
+        'opensearch_heap_gib': 31,
+        'disk_emergency_stop_engines': True,
+        'manticore_query_log': True,
+    }
+    res = cfg.audit_config(cfg.DEFAULT | raw, raw=raw)
+    assert not res['ok']
+    assert any('api_workers > 1' in e for e in res['errors'])
+    assert 'opensearch_heap_gib' in res['deprecated']
+    assert any('disk_emergency_stop_engines' in w for w in res['warnings'])
+    assert any('manticore_query_log' in w for w in res['warnings'])
+
+    clean_raw = {'port': 8088, 'api_workers': 4, 'qps': 0, 'concurrency': 0, 'per_worker_concurrency': 16, 'search_engine': 'manticore'}
+    res_ok = cfg.audit_config(cfg.DEFAULT | clean_raw, raw=clean_raw)
+    assert res_ok['ok'] and not res_ok['errors'] and not res_ok['deprecated']

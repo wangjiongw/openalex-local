@@ -6,11 +6,12 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException, Query, Request, Security
 from fastapi.security import APIKeyHeader
 from .budget import DEADLINE
-from fastapi.responses import JSONResponse, FileResponse
+from fastapi.responses import JSONResponse, FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.convertors import StringConvertor, register_url_convertor
 from pydantic import BaseModel, Field, ConfigDict
 import httpx
+from . import config as _config_mod, hot_cache, observability
 from .config import ROOT, ENTITIES, config, active, read_generation
 from .backend import Backend, BackendError, index, database
 from .model import canonical_id, numeric_id, doi, normalize_title
@@ -74,16 +75,81 @@ def backend():
     return clients.backend
 
 
+def current_config():
+    return config() if config is not _config_mod.config else _config_mod.cached_config()
+
+
+def _cached_details(b, g, entity, keys):
+    cap = int(current_config().get("hot_cache_entries", 2000))
+    if isinstance(b, Backend) and cap > 0 and keys:
+        return hot_cache.get_details(
+            str(_config_mod.ROOT), g, entity, keys, cap,
+            lambda missing: b.details(g, entity, missing),
+        )
+    return b.details(g, entity, keys)
+
+
+def _cached_resolve_many(b, g, entity, scheme, values):
+    cap = int(current_config().get("hot_cache_meta_entries", 8000))
+    if isinstance(b, Backend) and cap > 0 and values:
+        return hot_cache.get_resolve_many(
+            str(_config_mod.ROOT), g, entity, scheme, values, cap,
+            lambda missing: b.resolve_many(g, entity, scheme, missing),
+        )
+    return b.resolve_many(g, entity, scheme, values)
+
+
+def _stat_sig(path: Path):
+    try:
+        st = path.stat()
+        return (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
 def generation():
     try:
         import os
 
         pinned = os.environ.get("OPENALEX_GENERATION")
-        meta = read_generation(pinned) if pinned else active()
-        if pinned and meta.get("validated"):
-            meta = dict(meta, metadata_only=False)
-        return search_versions.attach(meta, os.environ.get("OPENALEX_SEARCH_BUILD"),
-                                      allow_sealed=bool(pinned and os.environ.get("OPENALEX_SEARCH_VALIDATION") == "1"))
+        pinned_build = os.environ.get("OPENALEX_SEARCH_BUILD")
+        allow_sealed = bool(pinned and os.environ.get("OPENALEX_SEARCH_VALIDATION") == "1")
+
+        def _load():
+            meta = read_generation(pinned) if pinned else active()
+            if pinned and meta.get("validated"):
+                meta = dict(meta, metadata_only=False)
+            return search_versions.attach(meta, pinned_build, allow_sealed=allow_sealed)
+
+        use_cache = active is _config_mod.active and read_generation is _config_mod.read_generation
+        ttl = 0.0
+        if use_cache:
+            try:
+                ttl = float(current_config().get("manifest_cache_ttl", 2.0))
+            except RuntimeError:
+                ttl = 0.0
+        if ttl > 0:
+            root = _config_mod.ROOT
+            active_sig = None if pinned else _stat_sig(root / "var/active.json")
+            gen_name = pinned
+            if not gen_name and active_sig is not None:
+                cached_active = hot_cache.get_manifest(
+                    ("active_pointer", str(root), active_sig),
+                    ttl,
+                    lambda: json.loads((root / "var/active.json").read_text())["generation"],
+                )
+                gen_name = cached_active
+            search_sig = (
+                _stat_sig(root / "var/generations" / gen_name / "search-active.json")
+                if (gen_name and not pinned_build)
+                else None
+            )
+            return hot_cache.get_manifest(
+                ("generation", str(root), pinned, pinned_build, allow_sealed, active_sig, search_sig),
+                ttl,
+                _load,
+            )
+        return _load()
     except RuntimeError as e:
         raise HTTPException(503, str(e))
 
@@ -264,13 +330,14 @@ async def controls(request: Request, call_next):
         "/docs/oauth2-redirect",
     ]:
         return await call_next(request)
-    c = config()
+    c = current_config()
     supplied = request.headers.get("x-api-key", "")
     if not supplied and request.headers.get("authorization", "").lower().startswith("bearer "):
         supplied = request.headers["authorization"][7:]
     if not supplied:
         supplied = request.query_params.get("api_key", "")
     if c.get("auth_required", True) and not any(hmac.compare_digest(supplied.encode(), k.encode()) for k in c["api_keys"]):
+        observability.record(request.method, request.url.path, 401, 0.0, slow_threshold=0.0)
         return JSONResponse({"detail": "valid X-API-Key required"}, 401)
     if not c.get("auth_required", True):
         supplied = ""
@@ -279,16 +346,25 @@ async def controls(request: Request, call_next):
         tokens, last = limiter.get(supplied, (c["burst"], now))
         tokens = min(c["burst"], tokens + (now - last) * c["qps"])
         if tokens < 1:
+            observability.record(request.method, request.url.path, 429, 0.0, slow_threshold=0.0)
             return JSONResponse(
                 {"detail": "rate limit exceeded"}, 429, headers={"Retry-After": "1"}
             )
         limiter[supplied] = (tokens - 1, now)
     if c["concurrency"] > 0 and inflight >= c["concurrency"]:
+        observability.record(request.method, request.url.path, 429, 0.0, slow_threshold=0.0)
         return JSONResponse(
             {"detail": "concurrency limit exceeded"}, 429, headers={"Retry-After": "1"}
         )
+    per_worker_limit = int(c.get("per_worker_concurrency", 0))
+    if per_worker_limit > 0 and inflight >= per_worker_limit:
+        observability.record_overload()
+        return JSONResponse(
+            {"detail": "per-worker concurrency limit exceeded"}, 429, headers={"Retry-After": "1"}
+        )
     inflight += 1
     started = time.monotonic()
+    slow_threshold = float(c.get("slow_query_seconds", 2.0))
     deadline_token = DEADLINE.set(started + c["query_timeout"])
     search_token = search_versions.CONTEXT.set(None)
     try:
@@ -305,20 +381,34 @@ async def controls(request: Request, call_next):
 
             body = await asyncio.wait_for(read_body(), timeout=c["query_timeout"])
             if body is None:
+                observability.record(request.method, request.url.path, 413, time.monotonic() - started, slow_threshold=slow_threshold)
                 return JSONResponse({"detail": "request body exceeds 1 MiB"}, 413)
             request._body = body
         remaining = max(0.001, started + c["query_timeout"] - time.monotonic())
         response = await asyncio.wait_for(call_next(request), timeout=remaining)
+        elapsed = time.monotonic() - started
         response.headers["X-Data-Source"] = "local-arxiv-source" if request.url.path.startswith("/v1/arxiv/") else "local-openalex-snapshot"
+        observability.record(request.method, request.url.path, response.status_code, elapsed, slow_threshold=slow_threshold)
+        if slow_threshold > 0 and elapsed >= slow_threshold:
+            LOG.warning(
+                "SLOW_REQUEST %s %s %s %.3fs",
+                request.method,
+                request.url.path,
+                response.status_code,
+                elapsed,
+            )
         LOG.info(
             "%s %s %s %.3fs",
             request.method,
             request.url.path,
             response.status_code,
-            time.monotonic() - started,
+            elapsed,
         )
         return response
     except asyncio.TimeoutError:
+        elapsed = time.monotonic() - started
+        observability.record(request.method, request.url.path, 504, elapsed, slow_threshold=slow_threshold)
+        LOG.warning("SLOW_REQUEST %s %s 504 %.3fs", request.method, request.url.path, elapsed)
         return JSONResponse({"detail": "request deadline exceeded"}, 504)
     finally:
         DEADLINE.reset(deadline_token)
@@ -370,6 +460,17 @@ def readyz():
         return JSONResponse({"ready": False}, status_code=503)
 
 
+@app.get("/metrics")
+def metrics(request: Request, format: Literal["prometheus", "json"] = "prometheus"):
+    params_only(request, ["format"])
+    if format == "json":
+        return observability.snapshot_json(inflight=inflight)
+    return PlainTextResponse(
+        observability.render_prometheus(inflight=inflight),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+    )
+
+
 @app.get("/status")
 def status(request: Request):
     params_only(request, [])
@@ -417,11 +518,25 @@ def status(request: Request):
         legacy = generation_path(g) / "search-pipeline.json"
         if legacy.exists():
             pipeline = read_json(legacy)
+    drift = {}
+    alerts = None
+    try:
+        from . import manage
+
+        drift = manage.version_drift()
+        alert_path = ROOT / "var/run/resource-alerts.json"
+        if alert_path.exists():
+            alerts = json.loads(alert_path.read_text())
+    except Exception:
+        pass
     return {
         "version_groups": __import__("openalex_api.versions_reader", fromlist=["status"]).status(),
         "arxiv": __import__("openalex_api.arxiv_pipeline", fromlist=["status"]).status(),
         "application_version": __import__("openalex_api").__version__,
-        "auth_required": config().get("auth_required", True),
+        "auth_required": current_config().get("auth_required", True),
+        "author_works_index_ready": bool(g and __import__("openalex_api.author_works_index", fromlist=["is_ready"]).is_ready(None, g)),
+        "version_drift": drift,
+        "resource_alerts": alerts,
         "search_pipeline": pipeline,
         "generation": g,
         "search_build": (meta.get("_search_build") or {}).get("build"),
@@ -498,8 +613,27 @@ def capabilities(request: Request):
         "work_virtual_select_fields": sorted(VIRTUAL_WORK_FIELDS),
         "version_folding": {
             "routes": ["/v1/works", "/works"],
-            "parameter": "fold_versions=true (optional, default false; collapses duplicate members within page to preferred work)",
+            "parameter": "fold_versions=true (optional, default false; exact global folding for author queries and bounded-window folding/reranking for text queries)",
+            "group_sorts": [
+                "group_cited_by_groups:desc",
+                "group_cited_by_groups:asc",
+                "group_cited_by_count:desc",
+                "group_cited_by_count:asc",
+                "dedup_cited_by_groups:desc",
+                "dedup_cited_by_groups:asc",
+            ],
             "group_citation_routes": ["/v1/works/{id}/citations?scope=group", "/v1/works/{id}/references?scope=group", "/v1/works/{id}/citation-counts?scope=group"],
+        },
+        "observability": {
+            "metrics_route": "/metrics",
+            "formats": ["prometheus", "json"],
+            "slow_query_seconds": float(current_config().get("slow_query_seconds", 2.0)),
+        },
+        "concurrency_and_caching": {
+            "per_worker_concurrency": int(current_config().get("per_worker_concurrency", 0)),
+            "hot_cache_entries": int(current_config().get("hot_cache_entries", 2000)),
+            "hot_cache_meta_entries": int(current_config().get("hot_cache_meta_entries", 8000)),
+            "manticore_broad_threads": int(current_config().get("manticore_broad_threads", 32)),
         },
         "author_works_index_ready": bool(meta.get("generation") and __import__("openalex_api.author_works_index", fromlist=["is_ready"]).is_ready(None, meta["generation"])),
         "counts": "bounded counts default to exact up to 10000 then gte; count=exact requests exact computation",
@@ -964,6 +1098,13 @@ def resolve(g, e, value, scheme=None):
             raise ValueError("invalid DOI")
     else:
         value = value.strip().rstrip("/").split("/")[-1].lower()
+    cap = int(current_config().get("hot_cache_meta_entries", 8000))
+    if isinstance(b, Backend) and cap > 0:
+        mapped = hot_cache.get_resolve_many(
+            str(_config_mod.ROOT), g, e, scheme, [value], cap,
+            lambda missing: {missing[0]: b.resolve(g, e, scheme, missing[0])},
+        )
+        return mapped.get(value, [])
     return b.resolve(g, e, scheme, value)
 
 
@@ -971,7 +1112,7 @@ def lookup_response(meta, e, keys, select=None):
     if not keys:
         raise HTTPException(404, "identifier not present in this local generation")
     b = backend()
-    details = b.details(meta["generation"], e, keys)
+    details = _cached_details(b, meta["generation"], e, keys)
     if e == "works":
         details = enrich_works(b, details, select)
     if len(keys) > 1:
@@ -1007,11 +1148,11 @@ def batch(body: Batch, request: Request, select: str | None = None):
             raise ValueError("identifier too long")
     b = backend()
     dois = [doi(identifier) for identifier in body.identifiers]
-    mapping = b.resolve_many(g, "works", "doi", [value for value in dois if value]) if any(dois) else {}
+    mapping = _cached_resolve_many(b, g, "works", "doi", [value for value in dois if value]) if any(dois) else {}
     resolved = [mapping.get(value, []) if value else [canonical_id(identifier)]
                 for identifier, value in zip(body.identifiers, dois)]
-    docs = b.details(
-        g, "works", sorted({key for keys in resolved for key in keys})
+    docs = _cached_details(
+        b, g, "works", sorted({key for keys in resolved for key in keys})
     )
     docs = enrich_works(b, docs, select)
     for identifier, keys in zip(body.identifiers, resolved):
@@ -1050,13 +1191,13 @@ def authors_batch(body: Batch, request: Request, select: str | None = None):
             raise ValueError("identifier too long")
     b = backend()
     orcids = [_normalize_orcid(identifier) for identifier in body.identifiers]
-    mapping = b.resolve_many(g, "authors", "orcid", [v for v in orcids if v]) if any(orcids) else {}
+    mapping = _cached_resolve_many(b, g, "authors", "orcid", [v for v in orcids if v]) if any(orcids) else {}
     resolved = [
         mapping.get(value, []) if value else [canonical_id(identifier)]
         for identifier, value in zip(body.identifiers, orcids)
     ]
-    docs = b.details(
-        g, "authors", sorted({key for keys in resolved for key in keys if key})
+    docs = _cached_details(
+        b, g, "authors", sorted({key for keys in resolved for key in keys if key})
     )
     out = []
     for identifier, keys in zip(body.identifiers, resolved):
@@ -1224,73 +1365,88 @@ def citation_counts(
     meta = generation()
     g = meta["generation"]
     b = backend()
-    records = b.details(g, "works", [work_id])
-    if not records:
-        raise HTTPException(404, "work not present")
-    r = records[work_id]
-    db = database(g)
-    incoming = int(
-        b.ch(
-            f"SELECT count() n FROM {db}.references_in FINAL WHERE cited={n} FORMAT JSONEachRow"
-        )[0]["n"]
-    )
-    outgoing = int(
-        b.ch(
-            f"SELECT count() n FROM {db}.references_out FINAL WHERE citing={n} FORMAT JSONEachRow"
-        )[0]["n"]
-    )
-    resolved = int(
-        b.ch(
-            f"SELECT count() n FROM {db}.entities FINAL WHERE entity='works' AND id IN (SELECT concat('W',toString(cited)) FROM {db}.references_out FINAL WHERE citing={n}) FORMAT JSONEachRow"
-        )[0]["n"]
-    )
-    from . import work_dedup_metrics
-    dedup = work_dedup_metrics.lookup(b, [work_id]).get(work_id)
-    out = {
-        "generation": g,
-        "complete": meta.get("complete", False),
-        "cited_by_count": r.get("cited_by_count"),
-        "local_cited_by_count": incoming,
-        "dedup_cited_by_groups": dedup["dedup_cited_by_groups"] if dedup else incoming,
-        "citing_dedup_reduction": dedup["citing_dedup_reduction"] if dedup else 0,
-        "snapshot_counts_by_year": r.get("counts_by_year"),
-        "raw_reference_array_length": len(r.get("referenced_works") or []),
-        "unique_reference_edges": outgoing,
-        "resolved_reference_targets": resolved,
-    }
-    if scope == "group":
-        from . import version_metrics
 
-        gid, members, metrics = version_metrics.group_members(b, work_id)
-        member_nums = sorted({numeric_id(m) for m in members if m.startswith("W") and m[1:].isdigit()}) or [n]
-        num_csv = ",".join(str(x) for x in member_nums)
-        if metrics:
-            group_in = int(metrics.get("group_cited_by_count", incoming))
-            group_in_groups = int(metrics.get("group_cited_by_groups", group_in))
-            group_out = int(metrics.get("group_referenced_works_count", outgoing))
-        else:
-            group_in = int(
-                b.ch(
-                    f"SELECT uniqExact(citing) n FROM {db}.references_in FINAL WHERE cited IN ({num_csv}) FORMAT JSONEachRow"
-                )[0]["n"]
-            )
-            group_in_groups = None
-            group_out = int(
-                b.ch(
-                    f"SELECT uniqExact(cited) n FROM {db}.references_out FINAL WHERE citing IN ({num_csv}) FORMAT JSONEachRow"
-                )[0]["n"]
-            )
-        out.update(
-            scope="group",
-            group_id=gid,
-            group_members=members,
-            group_cited_by_count=group_in,
-            group_cited_by_groups=group_in_groups,
-            citing_dedup_reduction=(group_in - group_in_groups) if (group_in is not None and group_in_groups is not None) else None,
-            group_unique_reference_edges=group_out,
-            metrics_ready=bool(metrics),
+    def _compute():
+        records = _cached_details(b, g, "works", [work_id])
+        if not records:
+            raise HTTPException(404, "work not present")
+        r = records[work_id]
+        db = database(g)
+        incoming = int(
+            b.ch(
+                f"SELECT count() n FROM {db}.references_in FINAL WHERE cited={n} FORMAT JSONEachRow"
+            )[0]["n"]
         )
-    return out
+        outgoing = int(
+            b.ch(
+                f"SELECT count() n FROM {db}.references_out FINAL WHERE citing={n} FORMAT JSONEachRow"
+            )[0]["n"]
+        )
+        resolved = int(
+            b.ch(
+                f"SELECT count() n FROM {db}.entities FINAL WHERE entity='works' AND id IN (SELECT concat('W',toString(cited)) FROM {db}.references_out FINAL WHERE citing={n}) FORMAT JSONEachRow"
+            )[0]["n"]
+        )
+        from . import work_dedup_metrics
+        dedup = work_dedup_metrics.lookup(b, [work_id]).get(work_id)
+        out = {
+            "generation": g,
+            "complete": meta.get("complete", False),
+            "cited_by_count": r.get("cited_by_count"),
+            "local_cited_by_count": incoming,
+            "dedup_cited_by_groups": dedup["dedup_cited_by_groups"] if dedup else incoming,
+            "citing_dedup_reduction": dedup["citing_dedup_reduction"] if dedup else 0,
+            "snapshot_counts_by_year": r.get("counts_by_year"),
+            "raw_reference_array_length": len(r.get("referenced_works") or []),
+            "unique_reference_edges": outgoing,
+            "resolved_reference_targets": resolved,
+        }
+        if scope == "group":
+            from . import version_metrics
+
+            gid, members, metrics = version_metrics.group_members(b, work_id)
+            member_nums = sorted({numeric_id(m) for m in members if m.startswith("W") and m[1:].isdigit()}) or [n]
+            num_csv = ",".join(str(x) for x in member_nums)
+            if metrics:
+                group_in = int(metrics.get("group_cited_by_count", incoming))
+                group_in_groups = int(metrics.get("group_cited_by_groups", group_in))
+                group_out = int(metrics.get("group_referenced_works_count", outgoing))
+            else:
+                group_in = int(
+                    b.ch(
+                        f"SELECT uniqExact(citing) n FROM {db}.references_in FINAL WHERE cited IN ({num_csv}) FORMAT JSONEachRow"
+                    )[0]["n"]
+                )
+                group_in_groups = None
+                group_out = int(
+                    b.ch(
+                        f"SELECT uniqExact(cited) n FROM {db}.references_out FINAL WHERE citing IN ({num_csv}) FORMAT JSONEachRow"
+                    )[0]["n"]
+                )
+            out.update(
+                scope="group",
+                group_id=gid,
+                group_members=members,
+                group_cited_by_count=group_in,
+                group_cited_by_groups=group_in_groups,
+                citing_dedup_reduction=(group_in - group_in_groups) if (group_in is not None and group_in_groups is not None) else None,
+                group_unique_reference_edges=group_out,
+                metrics_ready=bool(metrics),
+            )
+        return out
+
+    cap = int(current_config().get("hot_cache_meta_entries", 8000))
+    if isinstance(b, Backend) and cap > 0:
+        from . import versions_reader
+
+        vstatus = versions_reader.status()
+        rel = vstatus.get("release") if vstatus.get("ready") else None
+        return hot_cache.get_meta(
+            ("citation_counts", str(_config_mod.ROOT), g, rel, work_id, scope),
+            cap,
+            _compute,
+        )
+    return _compute()
 
 
 class Reference(BaseModel):

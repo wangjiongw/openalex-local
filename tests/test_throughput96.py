@@ -465,6 +465,39 @@ def test_disk_emergency_stops_native_project_writers_only(tmp_path, monkeypatch)
     )
     services = {
         name: {"running": True}
+        for name in ("clickhouse", "manticore", "api", "opensearch", "canary", "recover-test", "export-worker", "vllm")
+    }
+    monkeypatch.setattr(
+        manage,
+        "resource_status",
+        lambda: {
+            "disk_free_bytes": 299 * resources.GiB,
+            "total_rss_bytes": 0,
+            "services": services,
+        },
+    )
+    stop = Mock()
+    monkeypatch.setattr(manage, "stop", stop)
+    resources.monitor_tick()
+    assert [call.args[0] for call in stop.call_args_list] == [
+        "recover-test",
+        "export-worker",
+    ]
+    alert = json.loads((tmp_path / "var/run/resource-alerts.json").read_text())
+    assert alert["active"] and alert["engines_preserved"] is True and alert["engines_stopped"] == []
+
+
+def test_disk_emergency_opt_in_stops_engines_when_explicitly_enabled(tmp_path, monkeypatch):
+    from openalex_api import config as settings, manage
+
+    monkeypatch.setattr(resources, "ROOT", tmp_path)
+    monkeypatch.setattr(
+        settings,
+        "config",
+        lambda: {"execution_profile": "throughput96", "disk_emergency_stop_engines": True},
+    )
+    services = {
+        name: {"running": True}
         for name in ("clickhouse", "opensearch", "canary", "recover-test", "vllm")
     }
     monkeypatch.setattr(
@@ -485,6 +518,8 @@ def test_disk_emergency_stops_native_project_writers_only(tmp_path, monkeypatch)
         "opensearch",
         "clickhouse",
     ]
+    alert = json.loads((tmp_path / "var/run/resource-alerts.json").read_text())
+    assert alert["active"] and alert["engines_preserved"] is False
 
 
 def test_search_evidence_is_invalidated_by_allocation_change(tmp_path, monkeypatch):

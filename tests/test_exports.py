@@ -225,3 +225,53 @@ def test_id_only_shards_measure_written_output_without_serializing_ignored_field
     job = exports.create(dict(identifiers=['W1'], formats=['ids.txt']), dict(generation='example', metadata_frozen=True))
     state = exports.run(job['id'])
     assert state['state'] == 'completed' and state['exported'] == 3 and len(state['receipts']) == 1
+
+
+def test_export_enriches_virtual_select_and_csv_fields(workspace, monkeypatch):
+    import csv, gzip, json
+    from openalex_api import api
+    monkeypatch.setattr(exports, 'config', lambda: dict(export_shard_rows=100000, min_free_gib=0))
+    monkeypatch.setattr(exports, 'rows', lambda plan, after, backend: [] if after else [
+        ('1', {'id': 'https://openalex.org/W1', 'title': 'Preprint A', 'type': 'article', 'doi': 'https://doi.org/10.48550/arxiv.2401.00001', 'ids': {'doi': 'https://doi.org/10.9999/other'}})
+    ])
+    monkeypatch.setattr(api, 'enrich_works', lambda b, docs, sel: {
+        k: dict(
+            v,
+            doi_conflict=True,
+            preprint_warning=True,
+            citation_counts_summary={'dedup_cited_by_groups': 77},
+            version_group_summary={'state': 'confirmed', 'group_cited_by_groups': 88},
+        )
+        for k, v in docs.items()
+    })
+    job = exports.create(
+        {
+            'identifiers': ['W1'],
+            'formats': ['jsonl.gz', 'csv'],
+            'select': 'id,doi_conflict,preprint_warning,citation_counts_summary',
+            'csv_fields': ['id', 'doi_conflict', 'preprint_warning', 'dedup_cited_by_groups', 'group_cited_by_groups', 'version_group_state'],
+        },
+        dict(generation='example', metadata_frozen=True),
+    )
+    state = exports.run(job['id'])
+    assert state['state'] == 'completed' and state['exported'] == 1
+    jfile = next(f['name'] for f in state['files'] if f['name'].endswith('.jsonl.gz') and 'missing-doi' not in f['name'])
+    row = json.loads(gzip.decompress((exports.path(job['id']) / jfile).read_bytes()).decode().splitlines()[0])
+    assert row['doi_conflict'] is True and row['preprint_warning'] is True
+    assert row['citation_counts_summary']['dedup_cited_by_groups'] == 77
+    cfile = next(f['name'] for f in state['files'] if f['name'].endswith('.csv'))
+    rows_csv = list(csv.reader((exports.path(job['id']) / cfile).read_text().splitlines()))
+    assert rows_csv[1] == ['https://openalex.org/W1', 'True', 'True', '77', '88', 'confirmed']
+
+
+def test_export_rejects_fold_versions_and_uses_author_works_index_in_metadata_mode(monkeypatch):
+    from openalex_api import author_works_index
+    meta = dict(generation='example', metadata_frozen=True, metadata_only=True)
+    with pytest.raises(ValueError, match='record-level stable ID ordering'):
+        exports.prepare({'query': {'route': '/v1/works', 'params': {'filter': 'year:2024', 'fold_versions': 'true'}}}, meta)
+    with pytest.raises(ValueError, match='record-level stable ID ordering'):
+        exports.prepare({'query': {'route': '/works', 'params': {'search_scope': 'metadata', 'filter': 'authorships.author.id:A1', 'fold_versions': 'true'}}}, meta)
+    monkeypatch.setattr(author_works_index, 'is_ready', lambda b, g: True)
+    plan = exports.prepare({'query': {'route': '/works', 'params': {'search_scope': 'metadata', 'filter': 'authorships.author.id:A1'}}}, meta)
+    assert plan['kind'] == 'metadata'
+    assert 'author_works_index' in plan['where']
