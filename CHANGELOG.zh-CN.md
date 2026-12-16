@@ -2,10 +2,11 @@
 
 [English](CHANGELOG.md) · [文档导航](docs/INDEX.zh-CN.md)
 
-## 版本演进与核心差异总览（`v0.1.0` → `v0.8.2`）
+## 版本演进与核心差异总览（`v0.1.0` → `v0.9.0`）
 
 | 版本 | 里程碑定位 | 数据与索引范围 | 版本合并与引用处理 | 核心接口与检索特点 |
 | --- | --- | --- | --- | --- |
+| **v0.9.0** | 永久可压缩增量 Overlay 与闭环注入 | 冻结 `oa_full_*` 与封存 `oa_mc_*` 零改动；独立 `oa_overlay` + `oa_overlay_works_rt`（高位 `docid >= 2^60`） | 显式 `OVL:doi:`/`OVL:arxiv:` 标识、自动 `OVL -> W` 晋升与别名重定向、底库旧 ID 零重复抑制 | Fail-Closed `X-Ingest-Key` 异步 `/v1/overlay/{batches,records,compact,status}`、单写者 `overlay-worker` 与 CLI、`scheme=arxiv`、按需 `lithub_enrichment` 虚拟字段、`?include_overlay=false`、Web UI Overlay／ESKS／全文徽章 |
 | **v0.8.2** | Web 科研检索与分析工作台专项升级 | 完全复用 v0.8.0/v0.8.1 元数据、索引与衍生表（零重建） | 一键引用复制栏、纯 SVG `counts_by_year` 趋势图、按需 `/citation-counts` 核验、学者工作区 Top 10 折叠代表作 | 原生 ES Module 模块化（`app.js`/`ui_format.js`/`ui_state.js`/`ui_tools.js`）、已选条件胶囊标签、实体消歧浮层、内联摘要预览、批量查询／书目匹配／收藏历史／`/metrics` 监控工作台 |
 | **v0.8.1** | 配置运维加固、Agent 高并发优化与 v0.8 收口 | 完全复用 v0.8.0 元数据、索引与衍生表（零重建） | 导出虚拟字段增强、Web UI 折叠/`scope=group`/诊断徽标 | 配置/Manifest/热点 LRU 缓存、`manticore_broad_threads` 可调、`per_worker_concurrency`、`GET /metrics`、读写分级保护、无状态自愈、`oa index`/`oa config audit`/`oa state prune` |
 | **v0.8.0** | 检索层版本折叠与全库作者高速路由 | 4.92 亿 `author_works_index` + 7,685 万统一 `work_dedup_citations` + 223 万 `work_group_rank` | `search_folding=true`、作者全局折叠、按 `group_cited_by_groups:desc` 排序、全地学统一施引去重 | 根治跨学科全库作者 504（`<0.3s`）、消除高被引预印本 Top-N 截断与 20% 口径倒挂 |
@@ -17,6 +18,16 @@
 | **v0.1.0–v0.2.0rc1** | 本地 OpenAlex 快照基线与社区化拆分 | ClickHouse 全量元数据 + 引用边 + 可选 Manticore | 无 | 核心 `/v1/*` 与官方风格路由、MIT 社区架构、Linux x86_64/ARM64 原生引擎 |
 
 ---
+
+## v0.9.0（2026-12-16）
+
+- **永久可压缩增量 Overlay（`oa_overlay` + `oa_overlay_works_rt`）**：
+  - 冻结历史代次（`oa_full_*`）、已封存 Manticore 分段（`oa_mc_*`）及 `projection-compatibility.json` 逐字节不动，持续承接快照后文献增量与语料侧表。
+  - 新增独立于 `auth_required` 的 Fail-Closed `X-Ingest-Key` 异步 HTTP 注入接口（`POST /v1/overlay/batches`、`POST /v1/overlay/records`、`GET /v1/overlay/batches/{job_id}`、`POST /v1/overlay/compact`、`GET /v1/overlay/status`），强制 `allowed_handoff_roots` 白名单防穿越/符号链接逃逸、SHA-256 验签与 `.jsonl.zst` / `.jsonl.gz` / `.jsonl` 流式读取（新增 `zstandard>=0.22,<1`）。
+  - 新增 `manage.py` 托管单写者 `overlay-worker` 与共享写锁的离线 CLI（`oa overlay-ingest`、`oa overlay-compact`、`oa overlay-status`）。
+  - 统一归一化 5 类上游增量（`openalex_api`、`crossref_api`、`eartharxiv_osf`、`hf_daily_papers`、`arxiv_oai`）与原生 OpenAlex JSON；无 `W` 号论文使用显式 `OVL:doi:` / `OVL:arxiv:` 标识，后续正式 `W...` 到达时自动合并晋升、删除 Manticore 旧文档并写入 `overlay_id_aliases` 别名重定向。
+  - 通过单次多表 Manticore 联合查询（高位 `docid >= 2^60` + `suppressed_base_ids` `must_not`）默认将 Overlay 并入 `/works`、`/v1/works`、`/v1/works/lookup`（新增 `scheme=arxiv`）、`/v1/works/batch`、`/v1/works/{id}`、`/works/{id}` 与 `/v1/arxiv/lookup` 回查，并支持 `?include_overlay=false` 显式回退纯冻结底库。
+  - 将 `lithub_enrichment` 加入 `VIRTUAL_WORK_FIELDS`（`?select=...,lithub_enrichment` 或 `?include_lithub=true`），保持默认 OpenAlex JSON 100% 纯净，并在严格 CSP Web UI 展示 Overlay 鲜度、ESKS 学科标签与全文就绪徽章。
 
 ## v0.8.2（2026-12-13）
 

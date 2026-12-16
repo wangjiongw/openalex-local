@@ -9,7 +9,7 @@ from .config import ROOT, config, atomic_json
 from .ingest import lock
 from . import diagnostics
 
-SERVICES = ["clickhouse", "opensearch", "manticore", "api", "monitor", "export-worker"]
+SERVICES = ["clickhouse", "opensearch", "manticore", "api", "monitor", "export-worker", "overlay-worker"]
 NON_SERVICE_STATE_FILES = frozenset(
     {
         "disk-usage.json",
@@ -323,7 +323,7 @@ def start(service, extra=None):
     cfg = config()
     if cfg.get("adopted_from") and service in ("clickhouse", "manticore", "opensearch"):
         raise ValueError("adopted read-only workspaces cannot manage shared backends")
-    if service in ("clickhouse", "manticore", "opensearch", "export-worker"):
+    if service in ("clickhouse", "manticore", "opensearch", "export-worker", "overlay-worker"):
         from .workspace import claim
         claim()
     with lock(ROOT / "var/run" / f"{service}.control.lock"):
@@ -471,6 +471,8 @@ def command(service, extra):
         return [sys.executable, "-m", "openalex_api.cli", "catalogs", "build", "--generation", service[len("build-catalogs-"):], *(extra or [])], env
     if service == "export-worker":
         return [sys.executable, "-m", "openalex_api.exports"], env
+    if service == "overlay-worker":
+        return [sys.executable, "-m", "openalex_api.overlay_worker"], env
     if service == "manticore":
         return [sys.executable, "-m", "openalex_api.manticore_runtime"], env
     if service.startswith("export-graph-enrichment-"):
@@ -615,7 +617,7 @@ def supervise(service, extra=None):
             own.cpu_affinity(selected_cpus)
         else:
             own.cpu_affinity(cpus[: max(1, min(len(cpus), cfg["cpus"]))])
-        auto_restart_services = set(cfg.get("auto_restart_services", ("api", "export-worker", "monitor")))
+        auto_restart_services = set(cfg.get("auto_restart_services", ("api", "export-worker", "overlay-worker", "monitor")))
         # Stateful databases and batch jobs never auto-restart; fail fast to avoid masking corruption.
         allow_restart = service in auto_restart_services and service not in ("clickhouse", "manticore", "opensearch", "canary")
         max_restarts = int(cfg.get("restart_max_attempts", 3))

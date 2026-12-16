@@ -183,6 +183,19 @@ def entity_id(entity, value):
 
 PARAMS.add("search_scope")
 PARAMS.add("fold_versions")
+PARAMS.add("include_overlay")
+PARAMS.add("include_lithub")
+
+
+def _parse_bool_param(params, name, default):
+    if name not in params:
+        return default
+    raw = str(params[name]).strip().lower()
+    if raw in ("true", "1"):
+        return True
+    if raw in ("false", "0"):
+        return False
+    raise ValueError(f"{name} must be boolean")
 
 def field_name(entity, key):
     if key in ("is_oa", "oa_status") and entity != "works":
@@ -505,7 +518,17 @@ def execute(b, meta, entity, params):
     if group and params.get("select"):
         raise ValueError("select cannot be combined with group_by")
     from .api import selected
-    selected({}, params.get("select"))
+    include_overlay = _parse_bool_param(params, "include_overlay", True)
+    include_lithub = _parse_bool_param(params, "include_lithub", False)
+    if include_lithub and entity != "works":
+        raise ValueError("include_lithub applies only to works")
+    raw_select = params.get("select")
+    selected({}, raw_select)
+    effective_select = (
+        raw_select + ",lithub_enrichment"
+        if (include_lithub and raw_select and "lithub_enrichment" not in raw_select.split(","))
+        else raw_select
+    )
     if len(params.get("filter", "")) > 64000:
         raise ValueError("filter exceeds 64000 characters")
     filters = split_filters(params.get("filter", ""))
@@ -540,8 +563,8 @@ def execute(b, meta, entity, params):
             if author_works_index.is_ready(b, g_cur) and author_works_index.can_fast_execute(filters, req_sort, group, sample, cursor):
                 total, page_ids, collapsed = author_works_index.fast_page(b, g_cur, filters, req_sort, page, per_page, fold_versions=fold_versions)
                 docs = b.details(g_cur, "works", page_ids) if page_ids else {}
-                docs = enrich_works(b, docs, params.get("select"))
-                records = [selected(docs[k], params.get("select")) for k in page_ids if k in docs]
+                docs = enrich_works(b, docs, effective_select, include_lithub=include_lithub)
+                records = [selected(docs[k], effective_select) for k in page_ids if k in docs]
                 return {
                     "meta": {
                         "count": total,
@@ -570,10 +593,10 @@ def execute(b, meta, entity, params):
         if entity in ("authors", "institutions"):
             from .catalogs import include_aliases
             include_aliases(body["query"])
-        want_virtual = entity == "works" and bool(requested_virtual_fields(params.get("select")))
-        inner_select = None if (fold_versions or want_virtual or is_group_sort) else params.get("select")
+        want_virtual = entity == "works" and (bool(requested_virtual_fields(effective_select)) or include_lithub)
+        inner_select = None if (fold_versions or want_virtual or is_group_sort) else effective_select
         fetch_per_page = min(100, max(per_page * 3, 100)) if (is_group_sort and page == 1 and not cursor) else per_page
-        result = search_listing(entity, body, inner_select, page, fetch_per_page, cursor, scores=True, search_scope=params.get("search_scope", "available"))
+        result = search_listing(entity, body, inner_select, page, fetch_per_page, cursor, scores=True, search_scope=params.get("search_scope", "available"), include_overlay=include_overlay)
         if fold_versions or want_virtual or is_group_sort:
             records = result["results"]
             if fold_versions:
@@ -594,9 +617,9 @@ def execute(b, meta, entity, params):
                 records = records[:per_page]
             if want_virtual:
                 by_key = {canonical_id(r.get("id")): r for r in records if canonical_id(r.get("id"))}
-                enriched = enrich_works(b, by_key, params.get("select"))
+                enriched = enrich_works(b, by_key, effective_select, include_lithub=include_lithub)
                 records = [enriched.get(canonical_id(r.get("id")), r) for r in records]
-            result["results"] = [selected(r, params.get("select")) for r in records]
+            result["results"] = [selected(r, effective_select) for r in records]
             result["meta"]["per_page"] = per_page
         result["group_by"] = []
         result["meta"].update(page=None if cursor else page, groups_count=None,
@@ -641,8 +664,8 @@ def execute(b, meta, entity, params):
             total, page_ids, collapsed = author_works_index.fast_page(b, g, filters, params.get("sort"), page, per_page, fold_versions=fold_versions)
             docs = b.details(g, "works", page_ids) if page_ids else {}
             from .api import enrich_works, selected
-            docs = enrich_works(b, docs, params.get("select"))
-            records = [selected(docs[k], params.get("select")) for k in page_ids if k in docs]
+            docs = enrich_works(b, docs, effective_select, include_lithub=include_lithub)
+            records = [selected(docs[k], effective_select) for k in page_ids if k in docs]
             meta_out = {
                 "count": total,
                 "db_response_time_ms": round((time.monotonic() - started) * 1000),
@@ -658,6 +681,68 @@ def execute(b, meta, entity, params):
                 meta_out["collapsed_duplicates"] = collapsed
             return {
                 "meta": meta_out,
+                "results": records,
+                "group_by": [],
+            }
+    if entity == "works" and params.get("search_scope") != "metadata" and include_overlay and not group and not sample and not cursor and filters and all(
+        field_name("works", k) in {"id", "doi", "ids.doi", "ids.pmid", "ids.pmcid"} and not v.startswith("!") and v != "null"
+        for k, v in filters
+    ):
+        from . import overlay_store
+        if overlay_store.overlay_ready() and int(overlay_store.overlay_state().get("works_count") or 0) > 0:
+            from .api import enrich_works, requested_virtual_fields
+            id_sets = []
+            for k, v in filters:
+                canon_k = field_name("works", k)
+                opts = split_values(v, "|")
+                matched = set()
+                if canon_k == "id":
+                    raw_ids = [entity_id("works", unquote(o)) for o in opts]
+                    aliases = overlay_store.resolve_aliases(b, raw_ids)
+                    resolved_ids = sorted(set(aliases.values()))
+                    ovl_docs = overlay_store.fetch_overlay_works(b, resolved_ids)
+                    matched.update(ovl_docs.keys())
+                    base_cands = [i for i in resolved_ids if i not in ovl_docs and not i.startswith("OVL:")]
+                    if base_cands:
+                        matched.update(b.details(g, "works", base_cands).keys())
+                else:
+                    sch = canon_k.removeprefix("ids.")
+                    tokens = external_values("works", sch, opts)
+                    ovl_map = overlay_store.resolve_overlay_identifiers(b, sch, tokens)
+                    for vals in ovl_map.values():
+                        matched.update(vals)
+                    base_map = b.resolve_many(g, "works", sch, tokens)
+                    for vals in base_map.values():
+                        matched.update(vals)
+                id_sets.append(matched)
+            combined_ids = sorted(set.intersection(*id_sets)) if id_sets else []
+            offset = (page - 1) * per_page
+            page_ids = combined_ids[offset : offset + per_page]
+            ovl_docs = overlay_store.fetch_overlay_works(b, page_ids) if page_ids else {}
+            missing_base = [i for i in page_ids if i not in ovl_docs and not i.startswith("OVL:")]
+            base_docs = b.details(g, "works", missing_base) if missing_base else {}
+            merged_docs = {**base_docs, **ovl_docs}
+            if requested_virtual_fields(effective_select) or include_lithub:
+                merged_docs = enrich_works(b, merged_docs, effective_select, include_lithub=include_lithub)
+            records = [selected(merged_docs[i], effective_select) for i in page_ids if i in merged_docs]
+            ovl_st = overlay_store.overlay_state()
+            return {
+                "meta": {
+                    "count": len(combined_ids),
+                    "db_response_time_ms": round((time.monotonic() - started) * 1000),
+                    "page": page,
+                    "per_page": per_page,
+                    "groups_count": None,
+                    "generation": g,
+                    "search_scope": "metadata+overlay",
+                    "query_backend": "metadata+overlay",
+                    "overlay": {
+                        "included": True,
+                        "generation": ovl_st.get("overlay_generation"),
+                        "works_count": int(ovl_st.get("works_count") or 0),
+                        "overlay_hit_ids": [i for i in page_ids if i in ovl_docs],
+                    },
+                },
                 "results": records,
                 "group_by": [],
             }
@@ -689,6 +774,10 @@ def execute(b, meta, entity, params):
                          generation=g)
     if entity == "works":
         response_meta.update(search_scope="metadata", query_backend="metadata")
+        if params.get("search_scope") == "metadata":
+            response_meta["overlay"] = {"included": False, "reason": "search_scope=metadata"}
+        elif not include_overlay:
+            response_meta["overlay"] = {"included": False}
     expires = payload["expires"] if payload else time.time() + config()["cursor_ttl"]
     next_cursor = None
     if group:
@@ -757,7 +846,11 @@ def execute(b, meta, entity, params):
         details = b.details(g, entity, keys)
         if set(details) != set(keys):
             raise BackendError("query/details generation inconsistency")
-        result = {"meta": response_meta, "results": [selected(details[k], params.get("select")) for k in keys], "group_by": []}
+        if entity == "works":
+            from .api import enrich_works, requested_virtual_fields
+            if requested_virtual_fields(effective_select) or include_lithub:
+                details = enrich_works(b, details, effective_select, include_lithub=include_lithub)
+        result = {"meta": response_meta, "results": [selected(details[k], effective_select) for k in keys], "group_by": []}
         if cursor and more:
             next_cursor = [rows[-1]["s" + str(i)] for i in range(len(sorts))]
     if cursor:

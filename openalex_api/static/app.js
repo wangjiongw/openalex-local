@@ -1,15 +1,17 @@
 /**
- * OpenAlex Local Web UI main module (v0.8.2).
+ * OpenAlex Local Web UI main module (v0.9.0).
  * Pure vanilla ES Module; zero external dependencies, zero innerHTML, strict CSP compliant.
  */
 import {
   button,
   cleanDoi,
   copyText,
+  extractLithubBadges,
   extractLocations,
   fmt,
   formatApa,
   formatBibtex,
+  formatOverlayFreshness,
   formatRis,
   highlightFragment,
   node,
@@ -96,6 +98,7 @@ let detailRequest = 0;
 let edgeRequest = 0;
 let lastQuery = null;
 let lastSearchTerms = "";
+let lastOverlayHitIds = new Set();
 let searchRevision = 0;
 let taxonomyRevision = 0;
 let toastTimer = null;
@@ -269,6 +272,12 @@ function identifier(value, entity) {
   if (/^(?:https?:\/\/(?:dx\.)?doi\.org\/|doi:\s*)?10\.\d{4,9}\//i.test(v)) {
     return { entity: "works", scheme: "doi", value: v };
   }
+  if (/^OVL:(?:doi|arxiv):/i.test(v)) {
+    return { entity: "works", scheme: "openalex", value: v };
+  }
+  if (/^arxiv:\s*(?:\d{4}\.\d{4,5}|[a-z][a-z.\-]+\/\d{7})(?:v\d+)?$/i.test(v)) {
+    return { entity: "works", scheme: "arxiv", value: v };
+  }
   const prefix = {
     W: "works",
     A: "authors",
@@ -405,6 +414,7 @@ async function refreshStatus() {
   }
   if ($("earth-group").selectedOptions[0].disabled) $("earth-group").value = "";
   $("search-scope").disabled = $("entity").value !== "works";
+  const ovlFresh = formatOverlayFreshness(status.overlay || capabilities.overlay);
   $("availability").textContent = !status.metadata_ready
     ? "元数据服务暂时不可用"
     : `${status.metadata_complete ? "全量元数据可查" : "部分覆盖元数据可查"} · ${
@@ -415,7 +425,7 @@ async function refreshStatus() {
                 : (searchCoverage.published_scopes || []).join("、").replace("earth_sciences", "广义地球科学")
             }`
           : "未发布文本索引"
-      }`;
+      }${ovlFresh ? " · " + ovlFresh : ""}`;
   $("search-note").textContent = status.search_ready
     ? "支持题名、摘要、作者姓名及组合筛选；输入 DOI 或 OpenAlex ID 可直接定位。"
     : "可通过 DOI / OpenAlex ID 查询详情与引用关系；按需构建并发布索引后可启用文本检索。";
@@ -527,6 +537,11 @@ function card(r, entity) {
   }
   if (r.doi_conflict) tags.append(node("span", "DOI 冲突", "tag warn"));
   if (r.preprint_warning) tags.append(node("span", "疑似误标预印本", "tag warn"));
+  for (const badge of extractLithubBadges(r, lastOverlayHitIds)) {
+    const el = node("span", badge.text, badge.cls);
+    if (badge.title) el.title = badge.title;
+    tags.append(el);
+  }
   if (tags.childNodes.length) article.append(tags);
 
   if (entity === "works") {
@@ -706,10 +721,13 @@ async function search(event, more = false) {
       entity === "works"
         ? "id,title,display_name,publication_year,doi,cited_by_count,type,authorships,primary_location,open_access,abstract_inverted_index,biblio"
         : "id,title,display_name,publication_year,doi,cited_by_count,type,authorships,primary_location,open_access,orcid,ror,country_code,last_known_institutions";
-    const selectFields =
+    let selectFields =
       entity === "works" && status?.version_groups?.group_metrics_ready
         ? baseSelect + ",version_group_summary,citation_counts_summary,doi_conflict,preprint_warning"
         : baseSelect;
+    if (entity === "works" && status?.overlay?.ready) {
+      selectFields += ",lithub_enrichment";
+    }
     const params = more
       ? { ...nextResults.params, cursor: nextResults.cursor }
       : {
@@ -774,7 +792,12 @@ async function search(event, more = false) {
         params: Object.fromEntries(Object.entries(params).filter(([k]) => !["cursor", "per_page", "select"].includes(k))),
       };
     }
-    if (!more) $("results").replaceChildren();
+    if (!more) {
+      $("results").replaceChildren();
+      lastOverlayHitIds = new Set(data.meta?.overlay?.overlay_hit_ids || []);
+    } else {
+      for (const oid of data.meta?.overlay?.overlay_hit_ids || []) lastOverlayHitIds.add(oid);
+    }
     for (const r of data.results) $("results").append(card(r, usedEntity));
     if (!data.results.length && !more) {
       $("results").append(
@@ -835,12 +858,14 @@ async function loadDetail(
   versionContext = null,
   fromBack = false
 ) {
-  if (String(value).startsWith("arxiv:")) return loadArxiv(value, replaceResults, preferPublication, fromBack);
+  if (String(value).startsWith("arxiv:") && scheme !== "arxiv") return loadArxiv(value, replaceResults, preferPublication, fromBack);
   const ticket = ++detailRequest;
   edgeRequest++;
   message();
   try {
-    const response = await request(`/v1/${entity}/lookup`, { scheme, identifier: value });
+    const lookupParams = { scheme, identifier: value };
+    if (entity === "works" && status?.overlay?.ready) lookupParams.include_lithub = "true";
+    const response = await request(`/v1/${entity}/lookup`, lookupParams);
     if (ticket !== detailRequest) return;
     if (response.ambiguous) {
       $("results").replaceChildren(...response.data.candidates.map(r => card(r, entity)));
@@ -868,7 +893,8 @@ async function loadDetail(
     }
     renderDetail();
 
-    if (entity === "works" && status?.version_groups?.ready) {
+    const isCanonicalW = /^W\d+$/.test(shortId(record.id));
+    if (entity === "works" && isCanonicalW && status?.version_groups?.ready) {
       try {
         const group = versionContext || (await request(`/v1/works/${record.id.split("/").pop()}/version-group`)).data;
         if (ticket !== detailRequest) return;
@@ -889,7 +915,7 @@ async function loadDetail(
         if (ticket === detailRequest) $("detail").append(node("p", "OpenAlex 版本组暂不可用：" + error.message, "subtle"));
       }
     }
-    if (entity === "works" && status?.arxiv?.ready) {
+    if (entity === "works" && isCanonicalW && status?.arxiv?.ready) {
       try {
         const linked = (await request(`/v1/works/${record.id.split("/").pop()}/versions`)).data;
         if (ticket !== detailRequest) return;
@@ -1031,6 +1057,11 @@ function renderDetail() {
       safeLink(record.doi.startsWith("http") ? record.doi : "https://doi.org/" + record.doi, cleanDoi(record.doi))
     );
   }
+  for (const badge of extractLithubBadges(record, lastOverlayHitIds)) {
+    const el = node("span", badge.text, badge.cls);
+    if (badge.title) el.title = badge.title;
+    meta.append(el);
+  }
   root.append(meta);
 
   if (recordEntity === "works" || recordEntity === "arxiv") {
@@ -1085,7 +1116,7 @@ function renderDetail() {
     ["引用关系", relations],
     ["全部字段", raw],
   ]) {
-    if (label === "引用关系" && recordEntity !== "works") continue;
+    if (label === "引用关系" && (recordEntity !== "works" || !/^W\d+$/.test(shortId(record.id)))) continue;
     const b = button(label, () => activate(label, render), "");
     b.setAttribute("role", "tab");
     b.setAttribute("aria-controls", "record-pane");
@@ -1285,6 +1316,28 @@ function overview(pane) {
   }
 
   renderCitationMetricsCard(pane);
+  if (recordEntity === "works" && record.lithub_enrichment) {
+    const enr = record.lithub_enrichment;
+    const sec = node("section", undefined, "metrics-card author-workspace");
+    sec.append(node("h3", "LitHub 语料与学科增量信息", "block-title"));
+    const lines = [
+      enr.overlay_source ? `增量来源：${enr.overlay_source}` : "",
+      enr.article_kind ? `类型：${enr.article_kind}` : "",
+      enr.queue_tier ? `优先级：${enr.queue_tier}` : "",
+      enr.bucket ? `归档分桶：${enr.bucket}` : "",
+      enr.year_release_id ? `语料版本：${enr.year_release_id}` : "",
+      enr.status ? `采集状态：${enr.status}` : "",
+    ].filter(Boolean);
+    if (lines.length) sec.append(node("p", lines.join(" · "), "subtle"));
+    const badgeRow = node("div", undefined, "result-tags");
+    for (const badge of extractLithubBadges(record, lastOverlayHitIds)) {
+      const el = node("span", badge.text, badge.cls);
+      if (badge.title) el.title = badge.title;
+      badgeRow.append(el);
+    }
+    if (badgeRow.childNodes.length) sec.append(badgeRow);
+    pane.append(sec);
+  }
   renderAuthorWorkspace(pane);
 
   if (record.authorships?.length) {

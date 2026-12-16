@@ -15,7 +15,7 @@ from . import config as _config_mod, hot_cache, observability
 from .config import ROOT, ENTITIES, config, active, read_generation
 from .backend import Backend, BackendError, index, database
 from .model import canonical_id, numeric_id, doi, normalize_title
-from . import official, search_versions
+from . import official, overlay_api, overlay_store, search_versions
 from .query import (
     query,
     FIELDS,
@@ -43,11 +43,17 @@ _authenticated_openapi = app.openapi
 def deployment_openapi():
     schema = copy.deepcopy(_authenticated_openapi())
     if not config().get("auth_required", True):
-        for operations in schema["paths"].values():
+        for path_str, operations in schema["paths"].items():
+            if path_str.startswith("/v1/overlay/") and path_str != "/v1/overlay/status":
+                continue
             for operation in operations.values():
                 if isinstance(operation, dict):
                     operation.pop("security", None)
-        schema.get("components", {}).pop("securitySchemes", None)
+        schemes = schema.get("components", {}).get("securitySchemes")
+        if isinstance(schemes, dict):
+            schemes.pop("APIKeyHeader", None)
+            if not schemes:
+                schema["components"].pop("securitySchemes", None)
     return schema
 
 
@@ -229,7 +235,7 @@ def params_only(request, allowed):
         raise HTTPException(422, "duplicate query parameters are not supported")
 
 
-VIRTUAL_WORK_FIELDS = frozenset({"version_group_summary", "citation_counts_summary", "doi_conflict", "preprint_warning"})
+VIRTUAL_WORK_FIELDS = frozenset({"version_group_summary", "citation_counts_summary", "doi_conflict", "preprint_warning", "lithub_enrichment"})
 
 
 def requested_virtual_fields(select):
@@ -238,8 +244,17 @@ def requested_virtual_fields(select):
     return {name for name in select.split(",") if name in VIRTUAL_WORK_FIELDS}
 
 
-def enrich_works(b, docs, select):
+def effective_work_select(select, include_lithub=False):
+    if not include_lithub or not select:
+        return select
+    names = select.split(",")
+    return select if "lithub_enrichment" in names else select + ",lithub_enrichment"
+
+
+def enrich_works(b, docs, select, include_lithub=False):
     want = requested_virtual_fields(select)
+    if include_lithub:
+        want = set(want) | {"lithub_enrichment"}
     if not want or not docs:
         return docs
     from . import version_metrics
@@ -249,6 +264,11 @@ def enrich_works(b, docs, select):
     cite_map = (
         version_metrics.citation_counts_summaries(b, docs, summary_map=summary_map)
         if "citation_counts_summary" in want
+        else {}
+    )
+    lithub_map = (
+        overlay_store.fetch_lithub_enrichments(b, docs)
+        if "lithub_enrichment" in want
         else {}
     )
     out = {}
@@ -264,6 +284,8 @@ def enrich_works(b, docs, select):
             extra["version_group_summary"] = summary_map.get(key)
         if "citation_counts_summary" in want:
             extra["citation_counts_summary"] = cite_map.get(key)
+        if "lithub_enrichment" in want:
+            extra["lithub_enrichment"] = lithub_map.get(key)
         out[key] = dict(rec, **extra) if extra else rec
     return out
 
@@ -331,15 +353,16 @@ async def controls(request: Request, call_next):
     ]:
         return await call_next(request)
     c = current_config()
+    is_overlay_write = request.url.path.startswith("/v1/overlay/") and request.url.path != "/v1/overlay/status"
     supplied = request.headers.get("x-api-key", "")
     if not supplied and request.headers.get("authorization", "").lower().startswith("bearer "):
         supplied = request.headers["authorization"][7:]
     if not supplied:
         supplied = request.query_params.get("api_key", "")
-    if c.get("auth_required", True) and not any(hmac.compare_digest(supplied.encode(), k.encode()) for k in c["api_keys"]):
+    if not is_overlay_write and c.get("auth_required", True) and not any(hmac.compare_digest(supplied.encode(), k.encode()) for k in c["api_keys"]):
         observability.record(request.method, request.url.path, 401, 0.0, slow_threshold=0.0)
         return JSONResponse({"detail": "valid X-API-Key required"}, 401)
-    if not c.get("auth_required", True):
+    if is_overlay_write or not c.get("auth_required", True):
         supplied = ""
     if c["qps"] > 0:
         now = time.monotonic()
@@ -387,7 +410,23 @@ async def controls(request: Request, call_next):
         remaining = max(0.001, started + c["query_timeout"] - time.monotonic())
         response = await asyncio.wait_for(call_next(request), timeout=remaining)
         elapsed = time.monotonic() - started
-        response.headers["X-Data-Source"] = "local-arxiv-source" if request.url.path.startswith("/v1/arxiv/") else "local-openalex-snapshot"
+        if request.url.path.startswith("/v1/overlay/"):
+            data_source_hdr = "local-openalex-overlay"
+        elif request.url.path.startswith("/v1/arxiv/"):
+            data_source_hdr = (
+                "local-arxiv-source+overlay"
+                if (overlay_store.overlay_ready() and request.query_params.get("include_overlay", "true").lower() not in ("false", "0"))
+                else "local-arxiv-source"
+            )
+        elif (
+            overlay_store.overlay_ready()
+            and request.query_params.get("include_overlay", "true").lower() not in ("false", "0")
+            and request.query_params.get("search_scope") != "metadata"
+        ):
+            data_source_hdr = "local-openalex-snapshot+overlay"
+        else:
+            data_source_hdr = "local-openalex-snapshot"
+        response.headers["X-Data-Source"] = data_source_hdr
         observability.record(request.method, request.url.path, response.status_code, elapsed, slow_threshold=slow_threshold)
         if slow_threshold > 0 and elapsed >= slow_threshold:
             LOG.warning(
@@ -532,6 +571,7 @@ def status(request: Request):
     return {
         "version_groups": __import__("openalex_api.versions_reader", fromlist=["status"]).status(),
         "arxiv": __import__("openalex_api.arxiv_pipeline", fromlist=["status"]).status(),
+        "overlay": overlay_store.overlay_status(),
         "application_version": __import__("openalex_api").__version__,
         "auth_required": current_config().get("auth_required", True),
         "author_works_index_ready": bool(g and __import__("openalex_api.author_works_index", fromlist=["is_ready"]).is_ready(None, g)),
@@ -566,6 +606,7 @@ def capabilities(request: Request):
     return {
         "version_groups": __import__("openalex_api.versions_reader", fromlist=["status"]).status(),
         "arxiv": __import__("openalex_api.arxiv_pipeline", fromlist=["status"]).status(),
+        "overlay": overlay_store.overlay_status(),
         "exports": export_capabilities(),
         "query_combinations": {"works": ["text+author_name+year", "text+author_id+institution_id", "text+source+topic+oa+type+language"], "local_authorship": "same authorship", "official_authorship": "work-level intersection"},
         "generation": meta.get("generation"),
@@ -602,7 +643,7 @@ def capabilities(request: Request):
         ],
         "title_equal": "normalized complete name/title equality with automatic lexical prefilter, safely accepts punctuation, up to 8191 characters",
         "batch_endpoints": {
-            "works": "POST /v1/works/batch (1..100 OpenAlex IDs or DOIs; select supports version_group_summary, citation_counts_summary, doi_conflict, preprint_warning)",
+            "works": "POST /v1/works/batch (1..100 OpenAlex IDs, OVL IDs, DOIs or arXiv IDs; select supports version_group_summary, citation_counts_summary, doi_conflict, preprint_warning, lithub_enrichment)",
             "authors": "POST /v1/authors/batch (1..100 OpenAlex Author IDs or ORCIDs; returns HTTP 200 with per-item status)",
         },
         "author_filters": {
@@ -671,10 +712,10 @@ def arxiv_listing(request: Request, per_page: int = Query(25,ge=1,le=100), curso
 
 
 @app.get("/v1/arxiv/lookup")
-def arxiv_lookup(request: Request, identifier: str):
+def arxiv_lookup(request: Request, identifier: str, include_overlay: bool = True):
     from . import arxiv_api
-    params_only(request, {'identifier'})
-    return arxiv_api.lookup(backend(),identifier)
+    params_only(request, {'identifier', 'include_overlay'})
+    return arxiv_api.lookup(backend(), identifier, include_overlay=include_overlay)
 
 
 @app.get("/v1/works/{work_id}/version-group")
@@ -707,6 +748,9 @@ def work_versions(work_id: str, request: Request):
 
 
 # Specific task routes must precede the generic entity listing/detail routes.
+app.include_router(overlay_api.router)
+
+
 @app.post("/v1/exports", status_code=202)
 def export_create(payload: dict):
     from .exports import create
@@ -767,6 +811,8 @@ def listing(
     author_search: str = Query("", max_length=500),
     affiliation_search: str = Query("", max_length=500),
     fold_versions: bool = False,
+    include_overlay: bool = True,
+    include_lithub: bool = False,
 ):
     params_only(
         request,
@@ -787,11 +833,16 @@ def listing(
             "author_search",
             "affiliation_search",
             "fold_versions",
+            "include_overlay",
+            "include_lithub",
         ],
     )
     entity_ok(entity)
     if fold_versions and entity != "works":
         raise ValueError("fold_versions applies only to works")
+    if include_lithub and entity != "works":
+        raise ValueError("include_lithub applies only to works")
+    eff_select = effective_work_select(select, include_lithub) if entity == "works" else select
     from .directories import ENTITIES as SMALL_DIRECTORIES
     if entity in SMALL_DIRECTORIES:
         if search_field not in ("all", "title") or search_scope != "available" or corpus != "all" or author_search or affiliation_search or title_equal is not None:
@@ -852,8 +903,8 @@ def listing(
             if author_works_index.is_ready(b, g_cur) and author_works_index.can_fast_execute(mapped, sort, None, None, None):
                 total, page_ids, collapsed = author_works_index.fast_page(b, g_cur, mapped, sort, page, per_page, fold_versions=fold_versions)
                 docs = b.details(g_cur, "works", page_ids) if page_ids else {}
-                docs = enrich_works(b, docs, select)
-                records = [selected(docs[k], select) for k in page_ids if k in docs]
+                docs = enrich_works(b, docs, eff_select, include_lithub=include_lithub)
+                records = [selected(docs[k], eff_select) for k in page_ids if k in docs]
                 return {
                     "meta": {
                         "generation": g_cur,
@@ -877,11 +928,11 @@ def listing(
     if entity in ("authors", "institutions"):
         from .catalogs import include_aliases
         include_aliases(body["query"])
-    want_virtual = entity == "works" and bool(requested_virtual_fields(select))
+    want_virtual = entity == "works" and (bool(requested_virtual_fields(eff_select)) or include_lithub)
     if not fold_versions and not want_virtual and not is_group_sort:
-        return search_listing(entity, body, select, page, per_page, cursor, count, search_scope=search_scope)
+        return search_listing(entity, body, eff_select, page, per_page, cursor, count, search_scope=search_scope, include_overlay=include_overlay)
     fetch_per_page = min(100, max(per_page * 3, 100)) if (is_group_sort and page == 1 and not cursor) else per_page
-    result = search_listing(entity, body, None, page, fetch_per_page, cursor, count, search_scope=search_scope)
+    result = search_listing(entity, body, None, page, fetch_per_page, cursor, count, search_scope=search_scope, include_overlay=include_overlay)
     b = backend()
     records = result["results"]
     if fold_versions:
@@ -902,14 +953,14 @@ def listing(
         records = records[:per_page]
     if want_virtual:
         by_key = {canonical_id(r.get("id")): r for r in records if canonical_id(r.get("id"))}
-        enriched = enrich_works(b, by_key, select)
+        enriched = enrich_works(b, by_key, eff_select, include_lithub=include_lithub)
         records = [enriched.get(canonical_id(r.get("id")), r) for r in records]
-    result["results"] = [selected(r, select) for r in records]
+    result["results"] = [selected(r, eff_select) for r in records]
     result["meta"]["per_page"] = per_page
     return result
 
 
-def search_listing(entity, body, select, page, per_page, cursor, count="exact", scores=False, search_scope="available"):
+def search_listing(entity, body, select, page, per_page, cursor, count="exact", scores=False, search_scope="available", include_overlay=True):
     from .search_scopes import validate_scope
     validate_scope(search_scope)
     meta = generation()
@@ -920,7 +971,7 @@ def search_listing(entity, body, select, page, per_page, cursor, count="exact", 
             route = dict(engine="manticore")
     if route.get("engine") == "manticore":
         from .manticore_api import listing as manticore_listing
-        return manticore_listing(entity, body, select, page, per_page, cursor, count, scores, search_scope, meta)
+        return manticore_listing(entity, body, select, page, per_page, cursor, count, scores, search_scope, meta, include_overlay=include_overlay)
     c = config()
     b = backend()
     body["track_total_hits"] = True if count == "exact" else 10000
@@ -1061,19 +1112,59 @@ def work_classification(
 def lookup(
     request: Request,
     identifier: str,
-    scheme: Literal["doi", "pmid", "pmcid", "openalex"] = "doi",
+    scheme: Literal["doi", "pmid", "pmcid", "openalex", "arxiv"] = "doi",
     select: str | None = None,
+    include_overlay: bool = True,
+    include_lithub: bool = False,
 ):
-    params_only(request, ["identifier", "scheme", "select"])
+    params_only(request, ["identifier", "scheme", "select", "include_overlay", "include_lithub"])
     meta = generation()
-    keys = resolve(meta["generation"], "works", identifier, scheme)
-    return lookup_response(meta, "works", keys, select)
+    keys = resolve(meta["generation"], "works", identifier, scheme, include_overlay=include_overlay)
+    return lookup_response(meta, "works", keys, select, include_overlay=include_overlay, include_lithub=include_lithub)
 
 
-def resolve(g, e, value, scheme=None):
+def _fetch_work_details(b, g, keys, include_overlay=True):
+    if not keys:
+        return {}
+    if not include_overlay or not overlay_store.overlay_ready():
+        base_keys = [k for k in keys if not str(k).startswith("OVL:")]
+        return _cached_details(b, g, "works", base_keys) if base_keys else {}
+    aliases = overlay_store.resolve_aliases(b, keys)
+    targets = list(dict.fromkeys(aliases.values()))
+    ovl_docs = overlay_store.fetch_overlay_works(b, targets)
+    missing_base = [t for t in targets if t not in ovl_docs and not str(t).startswith("OVL:")]
+    base_docs = _cached_details(b, g, "works", missing_base) if missing_base else {}
+    combined = {}
+    for orig, target in aliases.items():
+        rec = ovl_docs.get(target) or base_docs.get(target)
+        if rec is not None:
+            combined[orig] = rec
+            combined[target] = rec
+    return combined
+
+
+def resolve(g, e, value, scheme=None, include_overlay=True):
     b = backend()
+    if e == "works" and scheme == "arxiv":
+        norm_arxiv = overlay_store.normalize_arxiv_id(value)
+        if not norm_arxiv:
+            raise ValueError("invalid arXiv identifier")
+        merged = []
+        if include_overlay and overlay_store.overlay_ready():
+            merged.extend(overlay_store.resolve_overlay_identifiers(b, "arxiv", [norm_arxiv]).get(norm_arxiv, []))
+        # Also check arXiv DOI 10.48550/arxiv.<id> in frozen base snapshot
+        arxiv_doi = f"10.48550/arxiv.{norm_arxiv}"
+        base_hits = _cached_resolve_many(b, g, "works", "doi", [arxiv_doi]).get(arxiv_doi, [])
+        for k in base_hits:
+            if k not in merged:
+                merged.append(k)
+        return merged
+    if e == "works" and scheme is None and isinstance(value, str) and value.strip().lower().startswith("arxiv:"):
+        return resolve(g, e, value, scheme="arxiv", include_overlay=include_overlay)
     if scheme == "openalex" or (scheme is None and not doi(value)):
         key = canonical_id(value)
+        if e == "works" and key.startswith("OVL:") and include_overlay and overlay_store.overlay_ready():
+            key = overlay_store.resolve_alias(b, key)
         if (
             e
             not in [
@@ -1104,24 +1195,37 @@ def resolve(g, e, value, scheme=None):
             str(_config_mod.ROOT), g, e, scheme, [value], cap,
             lambda missing: {missing[0]: b.resolve(g, e, scheme, missing[0])},
         )
-        return mapped.get(value, [])
-    return b.resolve(g, e, scheme, value)
+        base_ids = mapped.get(value, [])
+    else:
+        base_ids = b.resolve(g, e, scheme, value)
+    if e == "works" and include_overlay and overlay_store.overlay_ready():
+        ovl_ids = overlay_store.resolve_overlay_identifiers(b, scheme, [value]).get(value, [])
+        if ovl_ids:
+            merged = list(ovl_ids)
+            for k in base_ids:
+                if k not in merged:
+                    merged.append(k)
+            return merged
+    return base_ids
 
 
-def lookup_response(meta, e, keys, select=None):
+def lookup_response(meta, e, keys, select=None, include_overlay=True, include_lithub=False):
     if not keys:
         raise HTTPException(404, "identifier not present in this local generation")
     b = backend()
-    details = _cached_details(b, meta["generation"], e, keys)
+    eff_select = effective_work_select(select, include_lithub) if e == "works" else select
     if e == "works":
-        details = enrich_works(b, details, select)
+        details = _fetch_work_details(b, meta["generation"], keys, include_overlay=include_overlay)
+        details = enrich_works(b, details, eff_select, include_lithub=include_lithub)
+    else:
+        details = _cached_details(b, meta["generation"], e, keys)
     if len(keys) > 1:
         return JSONResponse(
             {
                 "status": "ambiguous",
                 "generation": meta["generation"],
                 "candidates": [
-                    selected(details[k], select) for k in keys[:100] if k in details
+                    selected(details[k], eff_select) for k in keys[:100] if k in details
                 ],
                 "truncated": len(keys) > 100,
             },
@@ -1129,7 +1233,7 @@ def lookup_response(meta, e, keys, select=None):
         )
     if keys[0] not in details:
         raise HTTPException(404, "identifier not present in this local generation")
-    return selected(details[keys[0]], select)
+    return selected(details[keys[0]], eff_select)
 
 
 class Batch(BaseModel):
@@ -1138,25 +1242,57 @@ class Batch(BaseModel):
 
 
 @app.post("/v1/works/batch")
-def batch(body: Batch, request: Request, select: str | None = None):
-    params_only(request, ["select"])
+def batch(
+    body: Batch,
+    request: Request,
+    select: str | None = None,
+    include_overlay: bool = True,
+    include_lithub: bool = False,
+):
+    params_only(request, ["select", "include_overlay", "include_lithub"])
     meta = generation()
     g = meta["generation"]
+    eff_select = effective_work_select(select, include_lithub)
     out = []
     for identifier in body.identifiers:
         if len(identifier) > 2048:
             raise ValueError("identifier too long")
     b = backend()
+    use_ovl = include_overlay and overlay_store.overlay_ready()
     dois = [doi(identifier) for identifier in body.identifiers]
-    mapping = _cached_resolve_many(b, g, "works", "doi", [value for value in dois if value]) if any(dois) else {}
-    resolved = [mapping.get(value, []) if value else [canonical_id(identifier)]
-                for identifier, value in zip(body.identifiers, dois)]
-    docs = _cached_details(
-        b, g, "works", sorted({key for keys in resolved for key in keys})
+    arxivs = [
+        overlay_store.normalize_arxiv_id(identifier)
+        if (not d and (identifier.strip().lower().startswith(("arxiv:", "https://arxiv.org/", "http://arxiv.org/")) or re.fullmatch(r"\d{4}\.\d{4,5}(?:v\d+)?", identifier.strip())))
+        else None
+        for identifier, d in zip(body.identifiers, dois)
+    ]
+    doi_vals = [value for value in dois if value]
+    base_doi_map = _cached_resolve_many(b, g, "works", "doi", doi_vals) if doi_vals else {}
+    ovl_doi_map = overlay_store.resolve_overlay_identifiers(b, "doi", doi_vals) if (use_ovl and doi_vals) else {}
+    arxiv_vals = [value for value in arxivs if value]
+    ovl_arxiv_map = overlay_store.resolve_overlay_identifiers(b, "arxiv", arxiv_vals) if (use_ovl and arxiv_vals) else {}
+
+    resolved = []
+    for identifier, d_val, a_val in zip(body.identifiers, dois, arxivs):
+        if d_val:
+            keys = list(ovl_doi_map.get(d_val, []))
+            for k in base_doi_map.get(d_val, []):
+                if k not in keys:
+                    keys.append(k)
+            resolved.append(keys)
+        elif a_val:
+            resolved.append(list(ovl_arxiv_map.get(a_val, [])))
+        else:
+            cid = canonical_id(identifier)
+            if use_ovl and cid.startswith("OVL:"):
+                cid = overlay_store.resolve_alias(b, cid)
+            resolved.append([cid])
+    docs = _fetch_work_details(
+        b, g, sorted({key for keys in resolved for key in keys}), include_overlay=include_overlay
     )
-    docs = enrich_works(b, docs, select)
+    docs = enrich_works(b, docs, eff_select, include_lithub=include_lithub)
     for identifier, keys in zip(body.identifiers, resolved):
-        records = [selected(docs[key], select) for key in keys if key in docs]
+        records = [selected(docs[key], eff_select) for key in keys if key in docs]
         out.append(
             {
                 "input": identifier,
@@ -1475,8 +1611,8 @@ def match(body: Matches, request: Request, search_scope: str = "available"):
     for ref in body.references:
         if ref.doi:
             keys = resolve(g, "works", ref.doi, "doi")
-            docs = b.details(g, "works", keys)
-            if keys:
+            docs = _fetch_work_details(b, g, keys)
+            if keys and docs:
                 output.append(
                     {
                         "status": "matched" if len(keys) == 1 else "ambiguous",
@@ -1584,12 +1720,26 @@ def entity_lookup(
 
 # Greedy DOI/string-ID route is deliberately registered after graph and lookup routes.
 @app.get("/v1/{entity}/{identifier:path}")
-def detail(entity: str, identifier: str, request: Request, select: str | None = None):
-    params_only(request, ["select"])
+def detail(
+    entity: str,
+    identifier: str,
+    request: Request,
+    select: str | None = None,
+    include_overlay: bool = True,
+    include_lithub: bool = False,
+):
+    params_only(request, ["select", "include_overlay", "include_lithub"])
     entity_ok(entity)
+    if include_lithub and entity != "works":
+        raise ValueError("include_lithub applies only to works")
     meta = generation()
     return lookup_response(
-        meta, entity, resolve(meta["generation"], entity, identifier), select
+        meta,
+        entity,
+        resolve(meta["generation"], entity, identifier, include_overlay=include_overlay),
+        select,
+        include_overlay=include_overlay,
+        include_lithub=include_lithub,
     )
 
 
@@ -1619,24 +1769,45 @@ def official_detail(entity: str, identifier: str, request: Request):
     entity_ok(entity)
     try:
         params = official.parameters(request)
-        if set(params) - {"select", "api_key", "mailto"}:
-            raise ValueError("single entity accepts select, api_key and mailto")
+        allowed = {"select", "api_key", "mailto", "include_overlay", "include_lithub"} if entity == "works" else {"select", "api_key", "mailto"}
+        if set(params) - allowed:
+            raise ValueError("single entity accepts " + ", ".join(sorted(allowed)))
         selected({}, params.get("select"))
+        include_overlay = official._parse_bool_param(params, "include_overlay", True)
+        include_lithub = official._parse_bool_param(params, "include_lithub", False)
+        eff_select = effective_work_select(params.get("select"), include_lithub) if entity == "works" else params.get("select")
         meta = generation()
         if identifier == "random":
             result = official.execute(backend(), meta, entity, params | {"sample": "1"})
             if not result["results"]:
                 raise HTTPException(404, "no entity present in this local generation")
             return result["results"][0]
+        if entity == "works" and identifier.strip().lower().startswith("arxiv:"):
+            keys = resolve(meta["generation"], "works", identifier, "arxiv", include_overlay=include_overlay)
+            docs = _fetch_work_details(backend(), meta["generation"], keys, include_overlay=include_overlay)
+            if not docs:
+                raise HTTPException(404, "identifier not present in this local generation")
+            docs = enrich_works(backend(), docs, eff_select, include_lithub=include_lithub)
+            return selected(next(iter(docs.values())), eff_select)
         scheme, token = official.identifier(entity, identifier)
         if scheme == "openalex":
+            if entity == "works" and token.startswith("OVL:") and include_overlay and overlay_store.overlay_ready():
+                token = overlay_store.resolve_alias(backend(), token)
             keys = [token]
         elif scheme == "wikidata":
             mapping = backend().resolve_many(meta["generation"], entity, scheme, official.external_values(entity, scheme, [token]))
             keys = sorted({key for values in mapping.values() for key in values})
         else:
             keys = backend().resolve(meta["generation"], entity, scheme, token)
-        docs = backend().details(meta["generation"], entity, keys)
+            if entity == "works" and include_overlay and overlay_store.overlay_ready():
+                ovl_keys = overlay_store.resolve_overlay_identifiers(backend(), scheme, [token]).get(token, [])
+                if ovl_keys:
+                    keys = list(dict.fromkeys(ovl_keys + keys))
+        if entity == "works":
+            docs = _fetch_work_details(backend(), meta["generation"], keys, include_overlay=include_overlay)
+            docs = enrich_works(backend(), docs, eff_select, include_lithub=include_lithub)
+        else:
+            docs = backend().details(meta["generation"], entity, keys)
         if not docs:
             raise HTTPException(404, "identifier not present in this local generation")
         # Official singleton semantics choose one record for a shared external ID.
@@ -1644,6 +1815,6 @@ def official_detail(entity: str, identifier: str, request: Request):
             -int(scheme == "orcid" and (r.get("orcid") or "").lower().rstrip("/").endswith("/" + token)),
             -(r.get("works_count") or 0), r["id"],
         ))
-        return selected(records[0], params.get("select"))
+        return selected(records[0], eff_select)
     except ValueError as error:
         return JSONResponse({"error": "Invalid query parameters", "message": str(error)}, 400)

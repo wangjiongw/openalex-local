@@ -1,5 +1,17 @@
 # 项目当前状态
 
+## v0.9.0 永久可压缩增量 Overlay
+
+v0.9.0 新增可选的永久可压缩增量 Overlay（ClickHouse 独立库 `oa_overlay` + Manticore 高位隔离
+`docid >= 2^60` 实时表 `oa_overlay_works_rt`）、独立 Fail-Closed `X-Ingest-Key` 异步 HTTP 注入接口
+（`/v1/overlay/batches`、`/v1/overlay/records`、`/v1/overlay/batches/{job_id}`、`/v1/overlay/status`、
+`/v1/overlay/compact`）、受托管单写者 `overlay-worker` 与共享写锁的离线 CLI（`oa overlay-ingest`、
+`oa overlay-compact`、`oa overlay-status`）、显式 `OVL:doi:` / `OVL:arxiv:` 标识与 `OVL -> W`
+自动晋升及别名重定向、`/v1/works/lookup?scheme=arxiv`、按需虚拟字段 `lithub_enrichment`
+（`select` / `include_lithub=true`）、`?include_overlay=false` 纯冻结底库回退开关，以及严格 CSP
+的 Web UI Overlay／ESKS／全文状态徽章。既有 `oa_full_*` 库、已封存 `oa_mc_*` 分段及
+`projection-compatibility.json` 校验和完全不受影响。详见 [OVERLAY.zh-CN.md](OVERLAY.zh-CN.md)。
+
 ## v0.8.2 维护基线
 
 v0.8.2 在 v0.8.1（配置运维加固、Agent 高并发优化、`/metrics` 及 v0.8.0 检索版本折叠与统一去重指标）
@@ -11,7 +23,7 @@ v0.8.2 在 v0.8.1（配置运维加固、Agent 高并发优化、`/metrics` 及 
 
 [English](STATUS.md) · [文档导航](INDEX.zh-CN.md)
 
-**稳定基线：v0.8.2。** 完全复用既有元数据、Manticore 索引与版本关系 release，无需重建；
+**稳定基线：v0.9.0。** 完全复用既有元数据、Manticore 索引与版本关系 release，无需重建；
 软件发布、数据物化与服务升级仍分别验收。下文早期里程碑保留为交付历史。
 
 ## v0.6.0 基线历史

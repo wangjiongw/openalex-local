@@ -2,7 +2,7 @@
 
 [English](API-REFERENCE.md) · [文档导航](INDEX.zh-CN.md)
 
-适用版本：v0.8.1。接口核对日期：2026-12-13。公共接口契约与本地部署证据分开维护。
+适用版本：v0.9.0。接口核对日期：2026-12-16。公共接口契约与本地部署证据分开维护。
 
 ## 目录
 
@@ -25,7 +25,7 @@
 
 ## 1. 接入与接口选择
 
-本手册说明 **v0.8.1** HTTP 接口。各部署独立发布元数据、索引及可选来源，使用前通过 `/readyz` 和 `/capabilities` 确认可用性。本文应用示例优先使用 `/v1`；`/{entity}` 提供官方风格接口的已实现子集，并非完整复刻官方 API。
+本手册说明 **v0.9.0** HTTP 接口。各部署独立发布元数据、索引及可选来源（含可选[永久增量 Overlay](OVERLAY.zh-CN.md)），使用前通过 `/readyz` 和 `/capabilities` 确认可用性。本文应用示例优先使用 `/v1`；`/{entity}` 提供官方风格接口的已实现子集，并非完整复刻官方 API。
 
 将 `BASE_URL` 设为服务地址，末尾不加 `/`。`127.0.0.1` 指向调用者自身的网络空间；其他 Pod 必须使用**服务所在 Pod 可达的 IP 或 DNS 名称**。所有应用请求走 API 的 HTTP 端口，无需直接访问 ClickHouse 或 Manticore。
 
@@ -85,12 +85,17 @@ curl -fsSG "$BASE_URL/v1/works" \
 | Method | Route | Parameters / body |
 | --- | --- | --- |
 | GET | `/healthz`, `/readyz`, `/status`, `/capabilities`, `/metrics` | `/metrics` 可选 `format=prometheus\|json` |
-| GET | `/v1/{entity}` | search/filter/paging/folding（第 4 节） |
-| GET | `/v1/{entity}/{identifier}` | `select` |
-| GET | `/v1/works/lookup` | `identifier`, `scheme=doi`, `select` |
+| GET | `/v1/{entity}` | search/filter/paging/folding + works 可选 `include_overlay=true`、`include_lithub=false`（第 4 节） |
+| GET | `/v1/{entity}/{identifier}` | `select`，works 可选 `include_overlay`、`include_lithub` |
+| GET | `/v1/works/lookup` | `identifier`, `scheme=doi\|pmid\|pmcid\|openalex\|arxiv`, `select`, `include_overlay`, `include_lithub` |
 | GET | `/v1/{entity}/lookup` | `identifier`, `scheme=openalex`, `select` |
-| POST | `/v1/works/batch` | `{"identifiers":[...]}`; query `select`（支持虚拟诊断/指标字段） |
+| POST | `/v1/works/batch` | `{"identifiers":[...]}`（支持 ID / OVL ID / DOI / arXiv）；query `select`, `include_overlay`, `include_lithub` |
 | POST | `/v1/authors/batch` | `{"identifiers":[...]}`（1–100 个 Author ID 或 ORCID）；query `select` |
+| GET | `/v1/overlay/status` | Overlay 就绪态、文献/侧表计数、各来源 watermark 与 worker 状态（[OVERLAY.zh-CN.md](OVERLAY.zh-CN.md)） |
+| POST | `/v1/overlay/batches` | Fail-Closed `X-Ingest-Key`；提交白名单内 `HANDOFF_MANIFEST.json` → `202` |
+| POST | `/v1/overlay/records` | Fail-Closed `X-Ingest-Key`；直推 `1..200` 条 JSON 记录 → `202` |
+| GET | `/v1/overlay/batches/{job_id}` | Fail-Closed `X-Ingest-Key`；轮询 Overlay 作业状态与计数 |
+| POST | `/v1/overlay/compact` | Fail-Closed `X-Ingest-Key`；触发 `oa_overlay` 与 Manticore 压缩 → `202` |
 | GET | `/v1/works/classification` | `identifier`, optional `scheme` |
 | GET | `/v1/works/{work_id}/references` | `per_page`, `cursor`, `select`, `scope=record\|group` |
 | GET | `/v1/works/{work_id}/citations` | `per_page`, `cursor`, `select`, `scope=record\|group` |
@@ -102,7 +107,7 @@ curl -fsSG "$BASE_URL/v1/works" \
 | GET | `/v1/version-groups/{group_id}` | — |
 | GET | `/v1/works/{work_id}/versions` | —; arXiv source links |
 | GET | `/v1/arxiv/works` | source-specific query (section 10) |
-| GET | `/v1/arxiv/lookup` | `identifier` |
+| GET | `/v1/arxiv/lookup` | `identifier`，可选 `include_overlay=true`（冻结 arXiv 基线未命中时回查 Overlay） |
 | POST | `/v1/exports` | query or identifiers; format/projection options |
 | GET | `/v1/exports` | `offset=0`, `limit=25` (1–100) |
 | GET | `/v1/exports/{job}` | — |

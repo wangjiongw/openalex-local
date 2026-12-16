@@ -435,6 +435,14 @@ export function initWorkbench(ctx) {
       addKpi("服务版本", st.application_version ? "v" + st.application_version : "—", st.generation || "");
       addKpi("版本折叠 / 去重", st.version_groups?.search_folding ? "已就绪" : "未启用", st.version_groups?.release || "无发布版本群");
       addKpi("全库作者索引", st.author_works_index_ready ? "已就绪" : "未构建", "search_scope=metadata 加速");
+      const ovl = st.overlay || cap.overlay || {};
+      addKpi(
+        "永久增量 Overlay",
+        ovl.ready ? `+${fmt(ovl.works_count || 0)} 篇` : ovl.enabled ? "等待入库" : "未启用",
+        ovl.ready
+          ? `侧表 ${fmt(ovl.enrichment_count || 0)} · Worker ${ovl.worker_ready ? "在线" : "离线"}`
+          : `Worker ${ovl.worker_ready ? "在线" : "离线"}`
+      );
       addKpi("导出 Worker", cap.exports?.worker_ready ? "运行中" : "未启动", `认证：${st.auth_required === false ? "免密模式" : "API Key"}`);
       if (met) {
         addKpi("本 Worker 请求数", fmt(met.requests_total), `慢查询 ${fmt(met.slow_requests_total)} · 过载拒收 ${fmt(met.overload_rejected_total)}`);

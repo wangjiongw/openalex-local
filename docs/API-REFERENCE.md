@@ -2,7 +2,7 @@
 
 [中文](API-REFERENCE.zh-CN.md) · [Documentation](INDEX.md)
 
-Contract version: v0.8.1. Interface review: 2026-12-13. Public contracts and installation evidence are maintained separately.
+Contract version: v0.9.0. Interface review: 2026-12-16. Public contracts and installation evidence are maintained separately.
 
 ## Contents
 
@@ -25,7 +25,7 @@ Contract version: v0.8.1. Interface review: 2026-12-13. Public contracts and ins
 
 ## 1. Connect and choose a route
 
-This reference describes the **v0.8.1** HTTP contract. Installations publish their own metadata, indexes and optional sources. Check `/readyz` and `/capabilities` before assuming a feature or dataset is available. Use `/v1` for local application examples; `/{entity}` offers a supported subset of the official-style API, not full parity.
+This reference describes the **v0.9.0** HTTP contract. Installations publish their own metadata, indexes and optional sources (including the optional [permanent Overlay](OVERLAY.md)). Check `/readyz` and `/capabilities` before assuming a feature or dataset is available. Use `/v1` for local application examples; `/{entity}` offers a supported subset of the official-style API, not full parity.
 
 Set `BASE_URL` to your service origin, without a trailing slash. `127.0.0.1` reaches the caller's own network namespace. Another Pod must use the **service Pod's reachable IP or DNS name**, not its own loopback. All application requests use the API HTTP port; clients do not connect directly to ClickHouse or Manticore.
 
@@ -85,12 +85,17 @@ All routes below are GET unless marked POST. Generic `{entity}` values are liste
 | Method | Route | Parameters / body |
 | --- | --- | --- |
 | GET | `/healthz`, `/readyz`, `/status`, `/capabilities`, `/metrics` | optional `format=prometheus\|json` on `/metrics` |
-| GET | `/v1/{entity}` | search/filter/paging/folding (section 4) |
-| GET | `/v1/{entity}/{identifier}` | `select` |
-| GET | `/v1/works/lookup` | `identifier`, `scheme=doi`, `select` |
+| GET | `/v1/{entity}` | search/filter/paging/folding + optional `include_overlay=true`, `include_lithub=false` on works (section 4) |
+| GET | `/v1/{entity}/{identifier}` | `select`, optional `include_overlay`, `include_lithub` (works) |
+| GET | `/v1/works/lookup` | `identifier`, `scheme=doi\|pmid\|pmcid\|openalex\|arxiv`, `select`, `include_overlay`, `include_lithub` |
 | GET | `/v1/{entity}/lookup` | `identifier`, `scheme=openalex`, `select` |
-| POST | `/v1/works/batch` | `{"identifiers":[...]}`; query `select` (supports virtual diagnostic/metrics fields) |
+| POST | `/v1/works/batch` | `{"identifiers":[...]}` (IDs/OVL IDs/DOIs/arXiv); query `select`, `include_overlay`, `include_lithub` |
 | POST | `/v1/authors/batch` | `{"identifiers":[...]}` (1–100 Author IDs or ORCIDs); query `select` |
+| GET | `/v1/overlay/status` | Overlay readiness, counts, per-source watermarks, worker state ([OVERLAY.md](OVERLAY.md)) |
+| POST | `/v1/overlay/batches` | Fail-Closed `X-Ingest-Key`; allowlisted `HANDOFF_MANIFEST.json` enqueue → `202` |
+| POST | `/v1/overlay/records` | Fail-Closed `X-Ingest-Key`; `1..200` inline JSON records → `202` |
+| GET | `/v1/overlay/batches/{job_id}` | Fail-Closed `X-Ingest-Key`; poll overlay job state & counts |
+| POST | `/v1/overlay/compact` | Fail-Closed `X-Ingest-Key`; trigger `oa_overlay` & Manticore compaction → `202` |
 | GET | `/v1/works/classification` | `identifier`, optional `scheme` |
 | GET | `/v1/works/{work_id}/references` | `per_page`, `cursor`, `select`, `scope=record\|group` |
 | GET | `/v1/works/{work_id}/citations` | `per_page`, `cursor`, `select`, `scope=record\|group` |
@@ -102,7 +107,7 @@ All routes below are GET unless marked POST. Generic `{entity}` values are liste
 | GET | `/v1/version-groups/{group_id}` | — |
 | GET | `/v1/works/{work_id}/versions` | —; arXiv source links |
 | GET | `/v1/arxiv/works` | source-specific query (section 10) |
-| GET | `/v1/arxiv/lookup` | `identifier` |
+| GET | `/v1/arxiv/lookup` | `identifier`, optional `include_overlay=true` (falls back to Overlay when absent from frozen arXiv release) |
 | POST | `/v1/exports` | query or identifiers; format/projection options |
 | GET | `/v1/exports` | `offset=0`, `limit=25` (1–100) |
 | GET | `/v1/exports/{job}` | — |

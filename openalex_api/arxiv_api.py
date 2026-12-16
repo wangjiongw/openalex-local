@@ -46,13 +46,51 @@ def listing(backend, client, params, per_page=25, cursor=None):
                 results=[records[k] for k in keys])
 
 
-def lookup(backend, value):
-    m = current()
-    key = 'arxiv:'+identifier(value)
-    records = source.hydrate(m,[key],backend)
-    if key not in records:
-        raise HTTPException(404,'arXiv record not found in the published source release')
-    return records[key]
+def lookup(backend, value, include_overlay=True):
+    norm_id = identifier(value)
+    key = 'arxiv:' + norm_id
+    try:
+        m = current()
+        records = source.hydrate(m, [key], backend)
+        if key in records:
+            return records[key]
+    except HTTPException:
+        if not include_overlay:
+            raise
+    if include_overlay:
+        from . import overlay_store
+        if overlay_store.overlay_ready():
+            mapped = overlay_store.resolve_overlay_identifiers(backend, 'arxiv', [norm_id.lower()])
+            wids = mapped.get(norm_id.lower(), [])
+            if wids:
+                works = overlay_store.fetch_overlay_works(backend, [wids[0]])
+                work = works.get(wids[0])
+                if work:
+                    from .model import abstract as decode_abstract
+                    try:
+                        abs_text = decode_abstract(work.get('abstract_inverted_index'))
+                    except ValueError:
+                        abs_text = ''
+                    authors = ', '.join(
+                        (a.get('author') or {}).get('display_name') or a.get('raw_author_name') or ''
+                        for a in (work.get('authorships') or [])
+                        if (a.get('author') or {}).get('display_name') or a.get('raw_author_name')
+                    )
+                    return dict(
+                        id=key,
+                        arxiv_id=norm_id,
+                        work_id=wids[0],
+                        title=work.get('title') or work.get('display_name') or '',
+                        abstract=abs_text,
+                        authors=authors,
+                        publication_year=work.get('publication_year'),
+                        doi=work.get('doi'),
+                        url='https://arxiv.org/abs/' + norm_id,
+                        source='overlay',
+                        overlay_fallback=True,
+                        work=work,
+                    )
+    raise HTTPException(404, 'arXiv record not found in the published source release or overlay')
 
 
 def versions(backend, work_id):

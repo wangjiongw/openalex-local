@@ -61,10 +61,15 @@ DEFAULT = dict(
     manticore_query_log=False,
     manticore_log_max_bytes=64 * 1024**2,
     manticore_startup_timeout=600,
-    auto_restart_services=["api", "export-worker", "monitor"],
+    auto_restart_services=["api", "export-worker", "overlay-worker", "monitor"],
     restart_max_attempts=3,
     restart_window_seconds=600,
     restart_backoff_seconds=5,
+    overlay_enabled=False,
+    overlay_ingest_api_keys=[],
+    overlay_allowed_handoff_roots=[],
+    overlay_database="oa_overlay",
+    overlay_manticore_table="oa_overlay_works_rt",
 )
 
 DEPRECATED_MANTICORE_KEYS = (
@@ -117,6 +122,7 @@ def atomic_json(path, value, mode=0o600):
         "build.json",
         "versions-active.json",
         "arxiv-active.json",
+        "overlay-active.json",
     ):
         try:
             from . import hot_cache
@@ -212,7 +218,7 @@ def audit_config(value=None, raw=None):
             bounds = f">={minimum}" + (f" and <={maximum}" if maximum is not None else "")
             errors.append(f"{name} must be a {'number' if allow_float else 'integer'} {bounds}")
 
-    for flag in ("auth_required", "disk_emergency_stop_engines", "manticore_query_log"):
+    for flag in ("auth_required", "disk_emergency_stop_engines", "manticore_query_log", "overlay_enabled"):
         check_bool(flag)
     check_num("port", 1, 65535)
     check_num("api_workers", 1, 256)
@@ -258,6 +264,23 @@ def audit_config(value=None, raw=None):
         warnings.append("manticore_query_log=true logs every Manticore query; ensure log rotation and temporary disk headroom")
     if value.get("auth_required") is False:
         warnings.append("auth_required=false disables API key authentication for this deployment")
+
+    ovl_nested = value.get("overlay")
+    if ovl_nested is not None and not isinstance(ovl_nested, dict):
+        errors.append("overlay must be a JSON object when provided")
+    else:
+        ovl_nested = ovl_nested or {}
+        ovl_enabled = ovl_nested.get("enabled", value.get("overlay_enabled", False))
+        if type(ovl_enabled) is not bool:
+            errors.append("overlay.enabled must be a boolean")
+        ovl_keys = ovl_nested.get("ingest_api_keys", value.get("overlay_ingest_api_keys", []))
+        if not isinstance(ovl_keys, list) or any(not isinstance(k, str) for k in ovl_keys):
+            errors.append("overlay.ingest_api_keys must be a list of strings")
+        ovl_roots = ovl_nested.get("allowed_handoff_roots", value.get("overlay_allowed_handoff_roots", []))
+        if not isinstance(ovl_roots, list) or any(not isinstance(r, str) for r in ovl_roots):
+            errors.append("overlay.allowed_handoff_roots must be a list of strings")
+        if ovl_enabled is True and not [k for k in (ovl_keys or []) if isinstance(k, str) and k.strip()]:
+            warnings.append("overlay.enabled=true with empty ingest_api_keys stays fail-closed (HTTP 503)")
 
     if "cpu_affinity" in value and value["cpu_affinity"] is not None:
         aff = value["cpu_affinity"]

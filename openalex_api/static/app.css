@@ -1,5 +1,5 @@
 /* ==========================================================================
-   OpenAlex Local v0.8.2 — Scholarly Archive UI Stylesheet
+   OpenAlex Local v0.9.0 — Scholarly Archive UI Stylesheet
    Zero external fonts/CDNs; strictly CSP-compatible (no inline styles).
    ========================================================================== */
 
@@ -447,6 +447,9 @@ main { max-width: 1720px; margin: auto; padding: 14px 2.5vw 40px; }
 .tag.oa { color: var(--oa-ink); background: var(--oa-bg); border-color: var(--oa-line); }
 .tag.dedup { color: var(--dedup-ink); background: var(--dedup-bg); border-color: var(--dedup-line); }
 .tag.warn { color: var(--warn-ink); background: var(--warn-bg); border-color: var(--warn-line); }
+.tag.overlay { color: #5b21b6; background: #f3e8ff; border-color: #d8b4fe; font-weight: 600; }
+.tag.esks { color: #0f766e; background: #f0fdfa; border-color: #99f6e4; }
+.tag.fulltext { color: #166534; background: #dcfce7; border-color: #86efac; font-weight: 600; }
 
 .skeleton-card { padding: 14px 10px; border-bottom: 1px solid var(--line); display: grid; gap: 8px; }
 .skeleton-line { height: 12px; border-radius: 3px; background: var(--surface-alt); }

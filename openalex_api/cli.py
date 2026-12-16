@@ -49,6 +49,12 @@ def main():
     q.add_argument('action', choices=['create', 'list', 'status', 'cancel', 'resume'])
     q.add_argument('--request', help='JSON export request file')
     q.add_argument('--job')
+    q = s.add_parser('overlay-ingest', help='offline single-writer ingest of a handoff manifest into oa_overlay')
+    q.add_argument('--manifest', required=True, help='path to HANDOFF_MANIFEST.json')
+    q.add_argument('--batch-kind', choices=['meta_delta', 'lithub_enrichment'])
+    q.add_argument('--source')
+    s.add_parser('overlay-compact', help='compact oa_overlay ClickHouse tables and Manticore RT table')
+    s.add_parser('overlay-status', help='report oa_overlay readiness, counts, and watermarks')
     q = s.add_parser('catalogs')
     q.add_argument('action', choices=['build', 'status', 'validate', 'publish', 'stop'])
     q.add_argument('--generation', required=True)
@@ -148,7 +154,7 @@ def main():
         q = s.add_parser(name)
         q.add_argument(
             "service",
-            choices=["all", "clickhouse", "opensearch", "manticore", "api", "monitor", "canary", "export-worker"],
+            choices=["all", "clickhouse", "opensearch", "manticore", "api", "monitor", "canary", "export-worker", "overlay-worker"],
         )
     q = s.add_parser("status")
     q.add_argument("--generation")
@@ -409,6 +415,19 @@ def main():
                     raise ValueError('--job is required')
                 emit(exports.get(a.job) if a.action == 'status' else exports.control(a.job, a.action))
             return
+        if a.command == 'overlay-status':
+            from . import overlay_store
+            emit(overlay_store.overlay_status())
+            return
+        if a.command in ('overlay-ingest', 'overlay-compact'):
+            if config().get('adopted_from'):
+                raise ValueError('adopted read-only workspaces cannot mutate oa_overlay')
+            from . import overlay_worker
+            if a.command == 'overlay-ingest':
+                emit(overlay_worker.ingest_manifest_cli(a.manifest, batch_kind=a.batch_kind, source=a.source))
+            else:
+                emit(overlay_worker.compact_cli())
+            return
         if a.command == 'catalogs':
             from . import catalogs
             if a.action != 'status' and config().get('adopted_from'):
@@ -592,9 +611,12 @@ def main():
                 )
             )
         elif a.command in ["start", "stop", "restart"]:
+            from . import overlay_store
             names = list(manage.SERVICES) if a.service == "all" else [a.service]
             if a.service == "all" and a.command in ("start", "restart"):
                 names.remove("opensearch" if config().get("search_engine") == "manticore" else "manticore")
+                if not overlay_store.overlay_config().get("enabled") and "overlay-worker" in names:
+                    names.remove("overlay-worker")
             if a.service == "all" and a.command in ["stop", "restart"]:
                 names += [
                     name

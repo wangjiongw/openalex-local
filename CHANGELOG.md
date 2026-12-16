@@ -2,10 +2,11 @@
 
 [中文](CHANGELOG.zh-CN.md) · [Documentation](docs/INDEX.md)
 
-## Version Comparison (`v0.1.0` → `v0.8.2`)
+## Version Comparison (`v0.1.0` → `v0.9.0`)
 
 | Version | Milestone Focus | Data / Index Scope | Version Merging & Citations | Key API / Retrieval Highlights |
 | --- | --- | --- | --- | --- |
+| **v0.9.0** | Permanent compactable incremental Overlay & closed-loop ingest | Frozen `oa_full_*` + sealed `oa_mc_*` untouched; independent `oa_overlay` + `oa_overlay_works_rt` (high-bit docids `>= 2^60`) | Explicit `OVL:doi:`/`OVL:arxiv:` IDs, automatic `OVL -> W` promotion & alias redirects, base-ID suppression without duplicates | Fail-Closed `X-Ingest-Key` async `/v1/overlay/{batches,records,compact,status}`, managed `overlay-worker` + CLI, `scheme=arxiv`, opt-in `lithub_enrichment` virtual field, `?include_overlay=false`, Web UI Overlay/ESKS/fulltext badges |
 | **v0.8.2** | Scholarly Web UI & Research Workbench upgrade | Reuses v0.8.0/v0.8.1 metadata, Manticore & derived tables (zero rebuild) | Citation copy bar, pure-SVG `counts_by_year` sparkline, on-demand `/citation-counts`, Author Workspace Top-10 folding | Native ES Modules (`app.js`/`ui_format.js`/`ui_state.js`/`ui_tools.js`), active filter chips, rich entity autocomplete, inline abstract preview, Batch Lookup / Reference Matcher / Basket & History / `/metrics` Workbench drawer |
 | **v0.8.1** | Ops hardening, Agent concurrency & v0.8 polish | Reuses v0.8.0 metadata, Manticore & derived tables (zero rebuild) | Export virtual enrichment, Web UI folding/`scope=group`/diagnostics | `cached_config` + manifest/LRU hot cache, configurable `manticore_broad_threads`, `per_worker_concurrency`, `GET /metrics`, safe `disk-emergency`, stateless auto-restart, `oa index`/`oa config audit`/`oa state prune` |
 | **v0.8.0** | Search folding & full-corpus author fast path | 492M `author_works_index` + 76.85M unified `work_dedup_citations` + 2.23M `work_group_rank` | `search_folding=true`, global author folding, `group_cited_by_groups:desc` sort, unified citing-group dedup | Eliminates cross-disciplinary 504 timeouts (`<0.3s`), eliminates Top-N preprint truncation & 20% citation inversion |
@@ -17,6 +18,16 @@
 | **v0.1.0–v0.2.0rc1** | Local OpenAlex snapshot baseline & community split | ClickHouse metadata + reference edges + optional Manticore | None | Core `/v1/*` and official-style routes, MIT community layout, Linux x86_64/ARM64 native engines |
 
 ---
+
+## v0.9.0 (2026-12-16)
+
+- **Permanent compactable incremental Overlay (`oa_overlay` + `oa_overlay_works_rt`)**:
+  - Keep frozen snapshot generations (`oa_full_*`), sealed Manticore segments (`oa_mc_*`), and `projection-compatibility.json` byte-for-byte untouched while ingesting post-snapshot deltas and sidecar enrichments.
+  - Add Fail-Closed `X-Ingest-Key` async HTTP ingestion routes (`POST /v1/overlay/batches`, `POST /v1/overlay/records`, `GET /v1/overlay/batches/{job_id}`, `POST /v1/overlay/compact`, `GET /v1/overlay/status`) independent of `auth_required`, with strict `allowed_handoff_roots` symlink/path-traversal protection, SHA-256 verification, and `.jsonl.zst` / `.jsonl.gz` / `.jsonl` streaming (`zstandard>=0.22,<1`).
+  - Add single-writer `overlay-worker` supervised via `manage.py` and shared-lock offline CLI commands (`oa overlay-ingest`, `oa overlay-compact`, `oa overlay-status`).
+  - Normalize 5 upstream delta formats (`openalex_api`, `crossref_api`, `eartharxiv_osf`, `hf_daily_papers`, `arxiv_oai`) plus native OpenAlex JSON; assign explicit `OVL:doi:...` / `OVL:arxiv:...` IDs without fabricating `W` IDs, and auto-promote `OVL -> W` with Manticore doc deletion and `overlay_id_aliases` redirects when OpenAlex IDs arrive.
+  - Merge Overlay into `/works`, `/v1/works`, `/v1/works/lookup` (adding `scheme=arxiv`), `/v1/works/batch`, `/v1/works/{id}`, `/works/{id}`, and `/v1/arxiv/lookup` fallback via single-query multi-table Manticore search (`docid >= 2^60` + `suppressed_base_ids` `must_not`), with `?include_overlay=false` frozen-baseline opt-out.
+  - Add `lithub_enrichment` to `VIRTUAL_WORK_FIELDS` (`?select=...,lithub_enrichment` or `?include_lithub=true`), keeping default OpenAlex JSON 100% pure, and display Overlay freshness, ESKS discipline tags, and fulltext availability badges in the strict-CSP Web UI.
 
 ## v0.8.2 (2026-12-13)
 

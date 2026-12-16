@@ -2,6 +2,19 @@
 
 接口参数、响应字段与可运行示例见 [API 使用手册](API-REFERENCE.zh-CN.md)。
 
+## v0.9.0 永久增量 Overlay 约定
+
+v0.9.0 新增可选的永久增量 Overlay（`oa_overlay` + `oa_overlay_works_rt`），启用并提交
+批次后默认并入 `/works`、`/v1/works`、`/v1/works/lookup`（新增 `scheme=arxiv`）、
+`/v1/works/batch`、`/v1/works/{id}`、`/works/{id}` 以及 `/v1/arxiv/lookup` 回查，同时
+保持冻结的 `oa_full_*` 与 `oa_mc_*` 产物零改动。传入 `?include_overlay=false`（或在
+`/works` 使用 `?search_scope=metadata`）可显式回退纯冻结快照基线。尚未进入 OpenAlex
+的新论文使用显式 `OVL:doi:<doi>` / `OVL:arxiv:<arxiv_id>` 标识，并在后续 `W...` 到达
+时自动晋升归并及登记别名重定向。`lithub_enrichment` 侧表通过 `?select=...,lithub_enrichment`
+或 `?include_lithub=true` 按需返回，保持默认文献 JSON 纯净。`/v1/overlay/*` 写入接口独立
+强制 Fail-Closed `X-Ingest-Key` 鉴权（不受 `auth_required=false` 影响）。详见
+[OVERLAY.zh-CN.md](OVERLAY.zh-CN.md)。
+
 ## v0.8.1 稳定版约定
 
 v0.8.1 保持 v0.6.0 范围契约不变，并补充了可选衍生表能力（全库 `author_works_index`、

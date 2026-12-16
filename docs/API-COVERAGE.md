@@ -2,6 +2,22 @@
 
 For endpoint parameters, response fields and runnable examples, read the [API reference](API-REFERENCE.md).
 
+## v0.9.0 permanent Overlay contract
+
+v0.9.0 adds an optional, permanent incremental Overlay (`oa_overlay` +
+`oa_overlay_works_rt`) that merges post-snapshot metadata deltas into `/works`,
+`/v1/works`, `/v1/works/lookup` (including `scheme=arxiv`), `/v1/works/batch`,
+`/v1/works/{id}`, `/works/{id}`, and `/v1/arxiv/lookup` fallback by default
+when active, while keeping frozen `oa_full_*` and `oa_mc_*` artifacts untouched.
+Pass `?include_overlay=false` (or `/works?search_scope=metadata`) to query the
+frozen snapshot baseline alone. Non-OpenAlex records use explicit
+`OVL:doi:<doi>` / `OVL:arxiv:<arxiv_id>` identifiers and automatically promote
+to `W...` with alias redirects when OpenAlex IDs arrive later. Sidecar metadata
+(`lithub_enrichment`) is opt-in via `?select=...,lithub_enrichment` or
+`?include_lithub=true`, keeping default work JSON pure. Write routes under
+`/v1/overlay/*` enforce Fail-Closed `X-Ingest-Key` auth even when
+`auth_required=false`. See [OVERLAY.md](OVERLAY.md).
+
 ## v0.8.1 stable contract
 
 v0.8.1 preserves the v0.6.0 scope contract while adding optional derived-table capabilities

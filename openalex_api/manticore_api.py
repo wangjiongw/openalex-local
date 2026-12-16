@@ -11,7 +11,7 @@ from .config import config, read_generation
 from .query import encode_cursor, decode_cursor, fingerprint
 from .model import normalize_title
 from .backend import Backend, sql_string
-from . import hot_cache, search_versions
+from . import hot_cache, overlay_store, search_versions
 
 
 def _cfg():
@@ -132,7 +132,35 @@ def search_request(entity, body, tables, limit, offset=0, scroll=None, layout="l
     return native
 
 
-def listing(entity, body, select, page, per_page, cursor, count, scores, search_scope, meta):
+def _rewrite_suppressed_id_filters(node, suppressed_map):
+    """Rewrite exact numeric base-ID filters so overridden works match their Overlay high-bit docid."""
+    if not suppressed_map or not isinstance(node, dict):
+        return node
+    if "equals" in node and set(node["equals"]) == {"id"}:
+        val = int(node["equals"]["id"])
+        if val in suppressed_map:
+            return {"equals": {"id": suppressed_map[val]}}
+        return node
+    if "in" in node and set(node["in"]) == {"id"}:
+        vals = [int(v) for v in node["in"]["id"]]
+        rewritten = []
+        for v in vals:
+            rewritten.append(suppressed_map.get(v, v))
+        return {"in": {"id": rewritten}}
+    if "bool" in node:
+        spec = dict(node["bool"])
+        for kind in ("must", "filter", "should", "must_not"):
+            if kind in spec:
+                children = spec[kind]
+                if isinstance(children, list):
+                    spec[kind] = [_rewrite_suppressed_id_filters(c, suppressed_map) for c in children]
+                elif isinstance(children, dict):
+                    spec[kind] = _rewrite_suppressed_id_filters(children, suppressed_map)
+        return {"bool": spec}
+    return node
+
+
+def listing(entity, body, select, page, per_page, cursor, count, scores, search_scope, meta, include_overlay=True):
     from .api import backend, selected, require_search
     started = time.perf_counter()
     cfg = _cfg()
@@ -151,7 +179,10 @@ def listing(entity, body, select, page, per_page, cursor, count, scores, search_
                     for child in value:
                         validate(child)
         validate(body["query"])
-    fp = fingerprint(dict(entity=entity, body=body, select=select, per_page=per_page, count=count, search_scope=search_scope))
+    fp_spec = dict(entity=entity, body=body, select=select, per_page=per_page, count=count, search_scope=search_scope)
+    if entity == "works" and not include_overlay:
+        fp_spec["include_overlay"] = False
+    fp = fingerprint(fp_spec)
     payload = None
     if cursor and cursor != "*":
         if page != 1:
@@ -167,11 +198,30 @@ def listing(entity, body, select, page, per_page, cursor, count, scores, search_
     require_search(meta, entity)
     segments = scope(meta, entity, search_scope)
     manifest = meta["_search_build"]
+    b = backend()
+    ovl_state = overlay_store.overlay_state() if (entity == "works" and include_overlay) else {"ready": False}
+    use_overlay = (
+        entity == "works"
+        and bool(include_overlay)
+        and bool(ovl_state.get("ready"))
+        and int(ovl_state.get("works_count") or 0) > 0
+        and bool(ovl_state.get("manticore_table"))
+    )
+    tables = [s["index"] for s in segments]
+    if use_overlay and ovl_state["manticore_table"] not in tables:
+        tables.append(ovl_state["manticore_table"])
     offset = 0 if payload else (page - 1) * per_page
-    native = search_request(entity, body, [s["index"] for s in segments], per_page, offset,
+    native = search_request(entity, body, tables, per_page, offset,
                             payload["scroll"] if payload else None, manifest.get("physical_layout", "legacy"))
     from .identity_filters import apply as identity_prefilter, search as identity_search
-    lookup = identity_prefilter(native, body, manifest, backend())
+    lookup = identity_prefilter(native, body, manifest, b)
+    if use_overlay:
+        sup_ids = overlay_store.suppressed_base_ids(b)
+        if sup_ids:
+            sup_map = {n: overlay_store.overlay_manticore_docid(f"W{n}") for n in sup_ids}
+            native["query"] = _rewrite_suppressed_id_filters(native["query"], sup_map)
+            native["query"].pop("match_all", None)
+            native["query"].setdefault("bool", {}).setdefault("must_not", []).append({"in": {"id": sup_ids}})
     prepared = time.perf_counter()
     result = identity_search(client(), native, lookup)
     searched = time.perf_counter()
@@ -181,19 +231,30 @@ def listing(entity, body, select, page, per_page, cursor, count, scores, search_
     total = payload["total"] if payload else result["hits"]["total"]
     consumed = (payload["consumed"] if payload else offset) + len(hits)
     keys = [h["_source"]["original_id"] for h in hits]
-    b = backend()
     cap = int(cfg.get("hot_cache_entries", 2000))
-    if isinstance(b, Backend) and cap > 0:
-        details = hot_cache.get_details(
-            str(_config_mod.ROOT), meta["generation"], entity, keys, cap,
-            lambda missing: b.details(meta["generation"], entity, missing),
-        )
-    else:
-        details = b.details(meta["generation"], entity, keys)
-    LOG.info("manticore_query build=%s entity=%s prepare=%.4f engine=%.4f hydrate=%.4f count=%s",
+    overlay_docids = [int(h["_id"]) for h in hits if overlay_store.is_overlay_docid(h["_id"])]
+    base_keys = [h["_source"]["original_id"] for h in hits if not overlay_store.is_overlay_docid(h["_id"])]
+    details = {}
+    if base_keys:
+        if isinstance(b, Backend) and cap > 0:
+            details.update(hot_cache.get_details(
+                str(_config_mod.ROOT), meta["generation"], entity, base_keys, cap,
+                lambda missing: b.details(meta["generation"], entity, missing),
+            ))
+        else:
+            details.update(b.details(meta["generation"], entity, base_keys))
+    overlay_hit_ids = []
+    if overlay_docids:
+        hydrated_ovl = overlay_store.fetch_overlay_works_by_docids(b, overlay_docids)
+        for docid in overlay_docids:
+            if docid in hydrated_ovl:
+                wid, rec = hydrated_ovl[docid]
+                details[wid] = rec
+                overlay_hit_ids.append(wid)
+    LOG.info("manticore_query build=%s entity=%s prepare=%.4f engine=%.4f hydrate=%.4f count=%s overlay=%s",
              manifest["build"], entity, prepared-started, searched-prepared,
-             time.perf_counter()-searched, total)
-    if len(details) != len(keys) or len(set(keys)) != len(keys):
+             time.perf_counter()-searched, total, use_overlay)
+    if len(details) < len(keys) or len(set(keys)) != len(keys) or any(k not in details for k in keys):
         raise BackendError("search/details consistency failure")
     next_cursor = None
     if consumed < total and hits:
@@ -209,8 +270,20 @@ def listing(entity, body, select, page, per_page, cursor, count, scores, search_
             record = dict(record, relevance_score=h.get("_score"))
         records.append(selected(record, select))
     bounded = count == "bounded" and total > 10000
-    return dict(meta=dict(generation=meta["generation"], search_build=manifest["build"], complete=False, global_search_complete=False,
+    meta_out = dict(generation=meta["generation"], search_build=manifest["build"], complete=False, global_search_complete=False,
         search_scope=search_scope, published_scopes=manifest["ready_scopes"], **coverage(manifest),
-        indexed_entities=sum(s["count"] for s in segments), count=10000 if bounded else total,
-        count_relation="gte" if bounded else "eq", per_page=per_page, next_cursor=next_cursor),
-        results=records, group_by=None)
+        indexed_entities=sum(s["count"] for s in segments) + (int(ovl_state.get("works_count") or 0) if use_overlay else 0),
+        count=10000 if bounded else total,
+        count_relation="gte" if bounded else "eq", per_page=per_page, next_cursor=next_cursor)
+    if entity == "works":
+        if use_overlay:
+            meta_out["overlay"] = {
+                "included": True,
+                "generation": ovl_state.get("overlay_generation"),
+                "works_count": int(ovl_state.get("works_count") or 0),
+                "suppressed_base_count": int(ovl_state.get("suppressed_base_count") or 0),
+                "overlay_hit_ids": overlay_hit_ids,
+            }
+        elif not include_overlay:
+            meta_out["overlay"] = {"included": False}
+    return dict(meta=meta_out, results=records, group_by=None)

@@ -294,3 +294,47 @@ export function renderYearSparkline(countsByYear) {
   wrap.append(svg, axis);
   return wrap;
 }
+
+export function formatOverlayFreshness(overlay) {
+  if (!overlay?.ready) return "";
+  const parts = [];
+  if (overlay.works_count > 0) parts.push(`增量 +${fmt(overlay.works_count)} 篇`);
+  if (overlay.enrichment_count > 0) parts.push(`语料标签 ${fmt(overlay.enrichment_count)} 篇`);
+  const updated = overlay.updated_at ? String(overlay.updated_at).slice(0, 10) : "";
+  if (updated) parts.push(`更新 ${updated}`);
+  return parts.length ? `Overlay：${parts.join(" · ")}` : "Overlay 已就绪";
+}
+
+export function extractLithubBadges(rec, overlayHitIds = null) {
+  if (!rec || typeof rec !== "object") return [];
+  const badges = [];
+  const sid = shortId(rec.id);
+  const enr = rec.lithub_enrichment && typeof rec.lithub_enrichment === "object" ? rec.lithub_enrichment : null;
+  const isOvl = sid.startsWith("OVL:") || !!enr?.in_overlay || (overlayHitIds instanceof Set && overlayHitIds.has(sid));
+  if (isOvl) {
+    const src = enr?.overlay_source ? ` · ${enr.overlay_source}` : "";
+    badges.push({ text: `Overlay${src}`, cls: "tag overlay", title: "来自永久增量 Overlay（2026-09 冻结底库之后新增或更新）" });
+  }
+  if (enr) {
+    if (enr.fulltext_available) {
+      const tip = [enr.bucket ? `分桶 ${enr.bucket}` : "", enr.year_release_id ? `版本 ${enr.year_release_id}` : "", enr.status || ""]
+        .filter(Boolean)
+        .join(" · ");
+      badges.push({ text: "全文就绪", cls: "tag fulltext", title: tip || "LitHub 已采集并校验全文语料" });
+    }
+    if (enr.has_alphaxiv_overview) {
+      badges.push({ text: "alphaXiv 概览", cls: "tag dedup", title: "含 alphaXiv 结构化全文概览" });
+    }
+    if (enr.has_local_summary) {
+      badges.push({ text: "本地总结", cls: "tag dedup", title: "含本地 LLM 结构化总结" });
+    }
+    if (enr.is_preprint_fallback) {
+      badges.push({ text: "预印本占位", cls: "tag warn", title: "正式发表版暂受限，当前由免费预印本占位" });
+    }
+    const tags = Array.isArray(enr.domain_tags) ? enr.domain_tags : [];
+    for (const t of tags.slice(0, 3)) {
+      if (t) badges.push({ text: String(t), cls: "tag esks", title: enr.taxonomy_version ? `ESKS (${enr.taxonomy_version})` : "ESKS 学科分类" });
+    }
+  }
+  return badges;
+}

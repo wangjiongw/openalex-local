@@ -1,5 +1,21 @@
 # Current project status
 
+## v0.9.0 permanent incremental Overlay
+
+v0.9.0 adds an optional, permanent compactable incremental Overlay (`oa_overlay`
+in ClickHouse + `oa_overlay_works_rt` in Manticore with disjoint high-bit docids
+`>= 2^60`), Fail-Closed `X-Ingest-Key` async HTTP injection routes
+(`/v1/overlay/batches`, `/v1/overlay/records`, `/v1/overlay/batches/{job_id}`,
+`/v1/overlay/status`, `/v1/overlay/compact`), the managed single-writer
+`overlay-worker` + shared-lock offline CLI (`oa overlay-ingest`,
+`oa overlay-compact`, `oa overlay-status`), explicit `OVL:doi:` / `OVL:arxiv:`
+identifiers with automatic `OVL -> W` promotion and alias redirect,
+`scheme=arxiv` lookup, opt-in `lithub_enrichment` virtual field (`select` /
+`include_lithub=true`), `?include_overlay=false` frozen-baseline opt-out, and
+Overlay/ESKS/fulltext badges in the CSP-compliant Web UI. Existing `oa_full_*`
+databases, sealed `oa_mc_*` segments, and `projection-compatibility.json`
+checksums remain untouched. See [OVERLAY.md](OVERLAY.md).
+
 ## v0.8.2 maintenance baseline
 
 v0.8.2 builds on v0.8.1 (ops hardening, Agent concurrency controls, `/metrics`,
@@ -15,7 +31,7 @@ and `/metrics` monitor). See [CHANGELOG](../CHANGELOG.md) and the
 
 [中文](STATUS.zh-CN.md) · [Documentation](INDEX.md)
 
-**Stable baseline: v0.8.2.** Existing metadata, Manticore indexes, and relationship
+**Stable baseline: v0.9.0.** Existing metadata, Manticore indexes, and relationship
 releases are reused without rebuild; software deployment and data publication remain
 separate. Earlier milestone sections below describe delivery history.
 
