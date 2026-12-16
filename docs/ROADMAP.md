@@ -1,15 +1,17 @@
 # Stable delivery and maintenance
 
-## v0.8.2 maintenance baseline
+## v0.9.0 maintenance baseline
 
-v0.8.2 consolidates v0.6.0–v0.8.1 retrieval, version-folding, deduplicated citations,
-operational hardening, Agent-ready concurrency/observability, and the modular Web UI
-Research Workbench on top of reused indexes and relationship releases. See
-[coverage](API-COVERAGE.md) and [v0.8.2 release notes](releases/v0.8.2.md).
+v0.9.0 builds on v0.6.0–v0.8.2 (reused indexes, relationship releases, search folding,
+deduplicated citations, ops/concurrency hardening, and modular Web UI Research Workbench)
+by adding an optional permanent compactable incremental Overlay (`oa_overlay` +
+`oa_overlay_works_rt`) with Fail-Closed `X-Ingest-Key` ingestion and opt-in
+`lithub_enrichment`. See [coverage](API-COVERAGE.md), [OVERLAY.md](OVERLAY.md), and
+[v0.9.0 release notes](releases/v0.9.0.md).
 
 [中文](ROADMAP.zh-CN.md) · [Documentation](INDEX.md)
 
-Current stable release: **v0.8.2**. M0/M1 delivers the optional arXiv source and exact version associations; M2 first batch delivers small metadata directories and work navigation; v0.5–v0.8.2 deliver conservative version groups, derived deduplicated metrics, search folding, ops/concurrency hardening, and the modular scholarly Web UI. Existing indexes are reused. See [current status](STATUS.md).
+Current stable release: **v0.9.0**. M0/M1 delivers the optional arXiv source and exact version associations; M2 first batch delivers small metadata directories and work navigation; v0.5–v0.8.2 deliver conservative version groups, derived deduplicated metrics, search folding, ops/concurrency hardening, and the modular scholarly Web UI; v0.9.0 delivers the permanent incremental Overlay. Existing indexes are reused. See [current status](STATUS.md).
 
 ## v0.3.0: usable local retrieval
 

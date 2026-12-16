@@ -1,22 +1,24 @@
-# v0.8.2 scope and operations
+# v0.9.0 scope and operations
 
-## v0.8.2 maintenance baseline
+## v0.9.0 maintenance baseline
 
-v0.8.2 reuses published metadata, text indexes, and validated relationship releases without
-rebuild. Building on v0.8.1 supervision & Agent concurrency hardening (`disk_emergency_stop_engines: false`,
-all-profile `workspace.claim()`, bounded auto-restart, `version_drift` & `RLIMIT_NOFILE` checks,
-Manticore log rotation, hot caches, `per_worker_concurrency`, `GET /metrics`), v0.8.2 upgrades
-the packaged Web UI to modular native ES Modules with a Research Workbench drawer (Batch Lookup,
-Reference Matcher, local Basket & History, live `/metrics` monitor), Citation Copy Bar, SVG
-trend chart, and Author Workspace. See [v0.8.2 release notes](releases/v0.8.2.md).
+v0.9.0 reuses published metadata, text indexes, and validated relationship releases without
+rebuild. Building on v0.8.2 (modular ES-Module Web UI & Research Workbench, v0.8.1 ops &
+Agent concurrency hardening), v0.9.0 adds an optional permanent compactable incremental
+Overlay (`oa_overlay` + `oa_overlay_works_rt`), Fail-Closed `X-Ingest-Key` async HTTP
+ingestion routes, managed single-writer `overlay-worker` + shared-lock CLI, `OVL -> W`
+promotion, `scheme=arxiv`, opt-in `lithub_enrichment`, `?include_overlay=false`, and
+Web UI Overlay/ESKS/full-text badges. See [v0.9.0 release notes](releases/v0.9.0.md) and
+[OVERLAY.md](OVERLAY.md).
 
 When upgrading software in place, restart **`monitor`**, **`export-worker`**, and **`api`**
-together so all stateless services run the same version and `version_drift` stays empty.
-Earlier milestone sections below describe delivery history.
+together (and start **`overlay-worker`** when `overlay.enabled` is true) so all stateless
+and worker services run the same version and `version_drift` stays empty. ClickHouse and
+Manticore do not require restart. Earlier milestone sections below describe delivery history.
 
 [中文](RELEASE.zh-CN.md) · [Documentation](INDEX.md)
 
-Git tag: `v0.8.2`. Package/API version: `0.8.2` (PEP 440). This is a
+Git tag: `v0.9.0`. Package/API version: `0.9.0` (PEP 440). This is a
 GitHub stable release of the existing toolchain, not a new production dataset.
 Existing data requires explicit compatibility checks and controlled publication; publishing source does not automatically upgrade other installations.
 
