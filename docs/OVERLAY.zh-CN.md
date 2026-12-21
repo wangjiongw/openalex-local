@@ -77,6 +77,9 @@ records 文件的 SHA-256 摘要。数据文件支持 `.jsonl.zst`、`.jsonl.gz`
   `/v1/arxiv/lookup`（Overlay 回查）均自动包含 Overlay 增量。
 - **显式回退纯冻结底库：** 在文献查询/详情路由传 `?include_overlay=false`（或在 `/works`
   使用 `?search_scope=metadata`）即可严格回到纯冻结历史快照视图。
+- **专属增量浏览与检索（`overlay_only`）：** 在 `/v1/works` 或 `/works` 传
+  `?overlay_only=true` 可仅针对 `oa_overlay_works_rt` 执行增量检索，或在无关键词时直接按最新入库顺序流式浏览
+  `oa_overlay.overlay_works`（不可与 `include_overlay=false` 同时传入）。
 - **保持默认 OpenAlex JSON 纯净：** `lithub_enrichment` 归属 `VIRTUAL_WORK_FIELDS`，默认
   响应绝不混入非标准字段；按需通过 `?select=id,title,lithub_enrichment` 或 `?include_lithub=true`
   获取。

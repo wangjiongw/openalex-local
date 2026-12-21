@@ -343,6 +343,7 @@ async def controls(request: Request, call_next):
             "frame-ancestors 'none'; form-action 'self'"
         )
         response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
         return response
     if request.url.path in [
         "/healthz", "/readyz",
@@ -572,6 +573,7 @@ def status(request: Request):
         "version_groups": __import__("openalex_api.versions_reader", fromlist=["status"]).status(),
         "arxiv": __import__("openalex_api.arxiv_pipeline", fromlist=["status"]).status(),
         "overlay": overlay_store.overlay_status(),
+        "ui": _config_mod.ui_config(current_config()),
         "application_version": __import__("openalex_api").__version__,
         "auth_required": current_config().get("auth_required", True),
         "author_works_index_ready": bool(g and __import__("openalex_api.author_works_index", fromlist=["is_ready"]).is_ready(None, g)),
@@ -663,7 +665,17 @@ def capabilities(request: Request):
                 "dedup_cited_by_groups:desc",
                 "dedup_cited_by_groups:asc",
             ],
-            "group_citation_routes": ["/v1/works/{id}/citations?scope=group", "/v1/works/{id}/references?scope=group", "/v1/works/{id}/citation-counts?scope=group"],
+            "group_citation_routes": ["/v1/works/{id}/citations?scope=group", "/v1/works/{id}/references?scope=group", "/v1/works/{id}/citation-counts?scope=group", "/v1/works/{id}/citation-network?scope=group"],
+        },
+        "citation_network": {
+            "route": "GET /v1/works/{work_id}/citation-network",
+            "parameters": ["scope=record|group", "max_references=1..60", "max_citations=1..60", "sort=impact|recent", "include_overlay=true|false", "include_lithub=true|false"],
+            "description": "Bounded read-only local citation lineage subgraph returning focal work, ranked outgoing references, ranked incoming citations, and internal cross-citation edges",
+        },
+        "overlay_modes": {
+            "merged": "include_overlay=true (default)",
+            "baseline_only": "include_overlay=false",
+            "overlay_only": "overlay_only=true on /v1/works and /works",
         },
         "observability": {
             "metrics_route": "/metrics",
@@ -812,6 +824,7 @@ def listing(
     affiliation_search: str = Query("", max_length=500),
     fold_versions: bool = False,
     include_overlay: bool = True,
+    overlay_only: bool = False,
     include_lithub: bool = False,
 ):
     params_only(
@@ -834,15 +847,62 @@ def listing(
             "affiliation_search",
             "fold_versions",
             "include_overlay",
+            "overlay_only",
             "include_lithub",
         ],
     )
     entity_ok(entity)
     if fold_versions and entity != "works":
         raise ValueError("fold_versions applies only to works")
+    if overlay_only and entity != "works":
+        raise ValueError("overlay_only applies only to works")
+    if overlay_only and not include_overlay:
+        raise ValueError("overlay_only cannot be combined with include_overlay=false")
     if include_lithub and entity != "works":
         raise ValueError("include_lithub applies only to works")
     eff_select = effective_work_select(select, include_lithub) if entity == "works" else select
+    if (
+        entity == "works"
+        and overlay_only
+        and not search
+        and not author_search
+        and title_equal is None
+        and not filter
+        and not group_by
+        and not cursor
+    ):
+        meta_cur = generation()
+        b = backend()
+        total, items = overlay_store.list_recent_overlay_works(
+            b, per_page=per_page, page=page, sort=sort
+        )
+        page_ids = [wid for wid, _ in items]
+        by_key = {wid: rec for wid, rec in items}
+        if by_key and (bool(requested_virtual_fields(eff_select)) or include_lithub):
+            by_key = enrich_works(b, by_key, eff_select, include_lithub=include_lithub)
+        records = [selected(by_key[wid], eff_select) for wid in page_ids if wid in by_key]
+        ovl_st = overlay_store.overlay_state()
+        return {
+            "meta": {
+                "generation": meta_cur["generation"],
+                "search_scope": "overlay",
+                "query_backend": "overlay",
+                "count": total,
+                "count_relation": "eq",
+                "per_page": per_page,
+                "page": page,
+                "next_cursor": None,
+                "overlay": {
+                    "included": True,
+                    "overlay_only": True,
+                    "generation": ovl_st.get("overlay_generation"),
+                    "works_count": int(ovl_st.get("works_count") or 0),
+                    "overlay_hit_ids": page_ids,
+                },
+            },
+            "results": records,
+            "group_by": None,
+        }
     from .directories import ENTITIES as SMALL_DIRECTORIES
     if entity in SMALL_DIRECTORIES:
         if search_field not in ("all", "title") or search_scope != "available" or corpus != "all" or author_search or affiliation_search or title_equal is not None:
@@ -883,7 +943,7 @@ def listing(
         affil_ids = [canonical_id(r.get("id")) for r in inst_res.get("results") or [] if canonical_id(r.get("id"))]
     from . import author_works_index
     is_group_sort = entity == "works" and sort in author_works_index.GROUP_SORTS
-    if entity == "works" and (fold_versions or is_group_sort) and not search and not author_search and title_equal is None and corpus == "all" and not group_by and not cursor and effective_filter:
+    if entity == "works" and not overlay_only and (fold_versions or is_group_sort) and not search and not author_search and title_equal is None and corpus == "all" and not group_by and not cursor and effective_filter:
         # Exact global folding & group-citation sorting for pure author/ORCID filters.
         parts = [item.split(":", 1) for item in effective_filter.split(",") if ":" in item]
         mapped = []
@@ -930,9 +990,9 @@ def listing(
         include_aliases(body["query"])
     want_virtual = entity == "works" and (bool(requested_virtual_fields(eff_select)) or include_lithub)
     if not fold_versions and not want_virtual and not is_group_sort:
-        return search_listing(entity, body, eff_select, page, per_page, cursor, count, search_scope=search_scope, include_overlay=include_overlay)
+        return search_listing(entity, body, eff_select, page, per_page, cursor, count, search_scope=search_scope, include_overlay=include_overlay, overlay_only=overlay_only)
     fetch_per_page = min(100, max(per_page * 3, 100)) if (is_group_sort and page == 1 and not cursor) else per_page
-    result = search_listing(entity, body, None, page, fetch_per_page, cursor, count, search_scope=search_scope, include_overlay=include_overlay)
+    result = search_listing(entity, body, None, page, fetch_per_page, cursor, count, search_scope=search_scope, include_overlay=include_overlay, overlay_only=overlay_only)
     b = backend()
     records = result["results"]
     if fold_versions:
@@ -960,7 +1020,7 @@ def listing(
     return result
 
 
-def search_listing(entity, body, select, page, per_page, cursor, count="exact", scores=False, search_scope="available", include_overlay=True):
+def search_listing(entity, body, select, page, per_page, cursor, count="exact", scores=False, search_scope="available", include_overlay=True, overlay_only=False):
     from .search_scopes import validate_scope
     validate_scope(search_scope)
     meta = generation()
@@ -971,7 +1031,7 @@ def search_listing(entity, body, select, page, per_page, cursor, count="exact", 
             route = dict(engine="manticore")
     if route.get("engine") == "manticore":
         from .manticore_api import listing as manticore_listing
-        return manticore_listing(entity, body, select, page, per_page, cursor, count, scores, search_scope, meta, include_overlay=include_overlay)
+        return manticore_listing(entity, body, select, page, per_page, cursor, count, scores, search_scope, meta, include_overlay=include_overlay, overlay_only=overlay_only)
     c = config()
     b = backend()
     body["track_total_hits"] = True if count == "exact" else 10000
@@ -1583,6 +1643,39 @@ def citation_counts(
             _compute,
         )
     return _compute()
+
+
+@app.get("/v1/works/{work_id:path}/citation-network")
+def citation_network_route(
+    work_id: str,
+    request: Request,
+    scope: Literal["record", "group"] = "record",
+    max_references: int = Query(24, ge=1, le=60),
+    max_citations: int = Query(24, ge=1, le=60),
+    sort: Literal["impact", "recent"] = "impact",
+    include_overlay: bool = True,
+    include_lithub: bool = True,
+):
+    params_only(
+        request,
+        ["scope", "max_references", "max_citations", "sort", "include_overlay", "include_lithub"],
+    )
+    from . import citation_network
+
+    meta = generation()
+    return citation_network.build_citation_network(
+        backend(),
+        meta,
+        work_id,
+        fetch_details_fn=_fetch_work_details,
+        resolve_fn=resolve,
+        scope=scope,
+        max_references=max_references,
+        max_citations=max_citations,
+        sort=sort,
+        include_overlay=include_overlay,
+        include_lithub=include_lithub,
+    )
 
 
 class Reference(BaseModel):

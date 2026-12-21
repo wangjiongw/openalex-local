@@ -28,7 +28,7 @@ Earth entities, wider scopes and later content downloads, separately from releas
 
 ## Releases and development tools
 
-- Current stable release: **v0.9.0** ([v0.9.0 release notes](releases/v0.9.0.md), [Permanent Overlay guide](OVERLAY.md)). Previous stable: [v0.8.2](releases/v0.8.2.md), [v0.8.1](releases/v0.8.1.md), [v0.8.0](releases/v0.8.0.md), [v0.7.0](releases/v0.7.0.md), [v0.6.0](releases/v0.6.0.md).
+- Current stable release: **v1.0.0** ([v1.0.0 release notes](releases/v1.0.0.md), [Permanent Overlay guide](OVERLAY.md)). Previous stable: [v0.9.0](releases/v0.9.0.md), [v0.8.2](releases/v0.8.2.md), [v0.8.1](releases/v0.8.1.md), [v0.8.0](releases/v0.8.0.md), [v0.7.0](releases/v0.7.0.md), [v0.6.0](releases/v0.6.0.md).
 - [Current project status](STATUS.md): delivered workflow, known limits and maintenance boundary.
 - Full version comparison & history: [CHANGELOG](../CHANGELOG.md); earlier notes: [v0.5.0](releases/v0.5.0.md), [v0.4.0](releases/v0.4.0.md), [v0.3.0](releases/v0.3.0.md).
 - Human-facing documents have English/Chinese counterparts with language links.

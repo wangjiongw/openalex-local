@@ -1,15 +1,15 @@
-# v0.9.0 scope and operations
+# v1.0.0 scope and operations
 
-## v0.9.0 maintenance baseline
+## v1.0.0 maintenance baseline
 
-v0.9.0 reuses published metadata, text indexes, and validated relationship releases without
-rebuild. Building on v0.8.2 (modular ES-Module Web UI & Research Workbench, v0.8.1 ops &
-Agent concurrency hardening), v0.9.0 adds an optional permanent compactable incremental
-Overlay (`oa_overlay` + `oa_overlay_works_rt`), Fail-Closed `X-Ingest-Key` async HTTP
-ingestion routes, managed single-writer `overlay-worker` + shared-lock CLI, `OVL -> W`
-promotion, `scheme=arxiv`, opt-in `lithub_enrichment`, `?include_overlay=false`, and
-Web UI Overlay/ESKS/full-text badges. See [v0.9.0 release notes](releases/v0.9.0.md) and
-[OVERLAY.md](OVERLAY.md).
+v1.0.0 reuses published metadata, text indexes, Overlay tables, and validated relationship
+releases without rebuild. Building on v0.9.0 (permanent compactable incremental Overlay
+`oa_overlay` + `oa_overlay_works_rt`, Fail-Closed `X-Ingest-Key` ingestion, managed
+single-writer `overlay-worker`, `OVL -> W` promotion, `scheme=arxiv`, and opt-in
+`lithub_enrichment`), v1.0.0 adds the bounded read-only Citation Network API
+(`GET /v1/works/{work_id}/citation-network`), `overlay_only=true` delta browsing, and the
+five-workspace strict-CSP Web UI with workspace-configurable branding (`ui.*`). See
+[v1.0.0 release notes](releases/v1.0.0.md) and [OVERLAY.md](OVERLAY.md).
 
 When upgrading software in place, restart **`monitor`**, **`export-worker`**, and **`api`**
 together (and start **`overlay-worker`** when `overlay.enabled` is true) so all stateless
@@ -18,7 +18,7 @@ Manticore do not require restart. Earlier milestone sections below describe deli
 
 [中文](RELEASE.zh-CN.md) · [Documentation](INDEX.md)
 
-Git tag: `v0.9.0`. Package/API version: `0.9.0` (PEP 440). This is a
+Git tag: `v1.0.0`. Package/API version: `1.0.0` (PEP 440). This is a
 GitHub stable release of the existing toolchain, not a new production dataset.
 Existing data requires explicit compatibility checks and controlled publication; publishing source does not automatically upgrade other installations.
 

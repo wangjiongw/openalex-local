@@ -1583,6 +1583,51 @@ def fetch_overlay_works_by_docids(b: Backend, docids: list[int]) -> dict[int, tu
     return {int(r["manticore_docid"]): (r["work_id"], orjson.loads(r["raw"])) for r in rows}
 
 
+def list_recent_overlay_works(
+    b: Backend,
+    *,
+    per_page: int = 25,
+    page: int = 1,
+    sort: str | None = None,
+) -> tuple[int, list[tuple[str, dict[str, Any]]]]:
+    """Return (total_active_count, [(work_id, work_dict), ...]) from oa_overlay.overlay_works."""
+    state = overlay_state()
+    if not state.get("ready") or int(state.get("works_count", 0)) == 0:
+        return 0, []
+    db = checked_db_name(state.get("database") or overlay_config()["database"])
+    limit = max(1, min(100, int(per_page)))
+    offset = max(0, (max(1, int(page)) - 1) * limit)
+    if sort in ("year:desc", "publication_year:desc"):
+        order_sql = "publication_year DESC, updated_seq DESC, work_id ASC"
+    elif sort in ("year:asc", "publication_year:asc"):
+        order_sql = "publication_year ASC, updated_seq DESC, work_id ASC"
+    elif sort == "id:asc":
+        order_sql = "work_id ASC"
+    elif sort == "id:desc":
+        order_sql = "work_id DESC"
+    else:
+        order_sql = "updated_seq DESC, work_id ASC"
+    try:
+        cnt_rows = b.ch(
+            f"SELECT count() n FROM {db}.overlay_works FINAL WHERE deleted=0 FORMAT JSONEachRow"
+        )
+        total = int(cnt_rows[0]["n"]) if cnt_rows else 0
+        if total == 0 or offset >= total:
+            return total, []
+        rows = b.ch(
+            f"SELECT work_id, raw FROM {db}.overlay_works FINAL "
+            f"WHERE deleted=0 ORDER BY {order_sql} LIMIT {limit} OFFSET {offset} FORMAT JSONEachRow"
+        )
+        items = [(r["work_id"], orjson.loads(r["raw"])) for r in rows]
+        if sort in ("cited_by_count:desc", "group_cited_by_groups:desc"):
+            items.sort(key=lambda kv: (int(kv[1].get("cited_by_count") or 0), kv[0]), reverse=True)
+        elif sort in ("cited_by_count:asc", "group_cited_by_groups:asc"):
+            items.sort(key=lambda kv: (int(kv[1].get("cited_by_count") or 0), kv[0]))
+        return total, items
+    except Exception:
+        return 0, []
+
+
 def fetch_overlay_sources(b: Backend, work_ids: list[str]) -> dict[str, dict[str, str]]:
     state = overlay_state()
     if not state.get("ready") or not work_ids or int(state.get("works_count", 0)) == 0:

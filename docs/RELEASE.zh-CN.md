@@ -1,13 +1,13 @@
-# v0.9.0 范围与运维
+# v1.0.0 范围与运维
 
-## v0.9.0 维护基线
+## v1.0.0 维护基线
 
-v0.9.0 零重建复用既有元数据、Manticore 索引和版本关系 release。在 v0.8.2（模块化原生 ES Module
-Web 工作台与 v0.8.1 运维高并发加固）之上，新增可选永久可压缩增量 Overlay（`oa_overlay` +
-`oa_overlay_works_rt`）、Fail-Closed `X-Ingest-Key` 异步 HTTP 注入路由、托管单写者
-`overlay-worker` 与共享锁 CLI、`OVL -> W` 晋升、`scheme=arxiv`、按需 `lithub_enrichment`、
-`?include_overlay=false` 及 Web UI Overlay／ESKS／全文徽章。见[发布说明](releases/v0.9.0.zh-CN.md)
-与 [OVERLAY.zh-CN.md](OVERLAY.zh-CN.md)。
+v1.0.0 零重建复用既有元数据、Manticore 索引、Overlay 增量库和版本关系 release。在 v0.9.0
+（永久可压缩增量 Overlay `oa_overlay` + `oa_overlay_works_rt`、Fail-Closed `X-Ingest-Key`
+异步注入、托管单写者 `overlay-worker`、`OVL -> W` 晋升、`scheme=arxiv` 及按需 `lithub_enrichment`）
+之上，新增只读有界引文网络接口（`GET /v1/works/{work_id}/citation-network`）、`overlay_only=true`
+增量浏览，以及支持按实例配置品牌与伴生馆藏入口（`ui.*`）的五大工作区严格 CSP 前端。见
+[v1.0.0 发布说明](releases/v1.0.0.zh-CN.md)与 [OVERLAY.zh-CN.md](OVERLAY.zh-CN.md)。
 
 原地升级软件包时，请同步重启 **`monitor`**、**`export-worker`** 与 **`api`**（启用 Overlay 时
 启动 **`overlay-worker`**），确保无状态与后台服务版本一致且 `version_drift` 为空；ClickHouse
@@ -15,7 +15,7 @@ Web 工作台与 v0.8.1 运维高并发加固）之上，新增可选永久可�
 
 [English](RELEASE.md) · [文档导航](INDEX.zh-CN.md)
 
-Git 标签为 `v0.9.0`，包／API 版本为 `0.9.0`（PEP 440）。
+Git 标签为 `v1.0.0`，包／API 版本为 `1.0.0`（PEP 440）。
 这是既有工具链的 GitHub 稳定版本，不是一份新的生产数据集。
 已有数据需单独检查兼容性并受控发布，发布源码不会自动升级其他部署。
 

@@ -1,13 +1,41 @@
 /**
- * Local workspace state: detail browsing breadcrumbs, search history, and saved work basket.
+ * Local workspace state: theme persistence, detail browsing breadcrumbs, search history, and saved work basket.
  */
 
+const THEME_KEY = "lat_theme";
+const LEGACY_ELH_THEME_KEY = "elh_theme";
 const HISTORY_KEY = "openalex-local-search-history-v1";
 const BASKET_KEY = "openalex-local-basket-v1";
 const MAX_HISTORY = 20;
 const MAX_BREADCRUMBS = 20;
 
 const breadcrumbs = [];
+
+export function getTheme() {
+  try {
+    const val = localStorage.getItem(THEME_KEY) || localStorage.getItem(LEGACY_ELH_THEME_KEY);
+    return val === "dark" ? "dark" : "light";
+  } catch {
+    return "light";
+  }
+}
+
+export function setTheme(theme) {
+  const next = theme === "dark" ? "dark" : "light";
+  if (typeof document !== "undefined" && document.documentElement) {
+    document.documentElement.setAttribute("data-theme", next);
+  }
+  try {
+    localStorage.setItem(THEME_KEY, next);
+  } catch {
+    // Ignore sandbox/private-mode errors
+  }
+  return next;
+}
+
+export function toggleTheme() {
+  return setTheme(getTheme() === "dark" ? "light" : "dark");
+}
 
 export function pushBreadcrumb(entry) {
   if (!entry || !entry.id) return;

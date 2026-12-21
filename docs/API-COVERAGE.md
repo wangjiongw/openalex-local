@@ -10,7 +10,11 @@ v0.9.0 adds an optional, permanent incremental Overlay (`oa_overlay` +
 `/v1/works/{id}`, `/works/{id}`, and `/v1/arxiv/lookup` fallback by default
 when active, while keeping frozen `oa_full_*` and `oa_mc_*` artifacts untouched.
 Pass `?include_overlay=false` (or `/works?search_scope=metadata`) to query the
-frozen snapshot baseline alone. Non-OpenAlex records use explicit
+frozen snapshot baseline alone, or `?overlay_only=true` on `/v1/works` and
+`/works` to query or browse only post-snapshot Overlay additions. `GET /v1/works/{work_id}/citation-network`
+returns a bounded read-only local citation subgraph (`focal` + ranked `references` +
+ranked `citations` + internal `cross_citation` edges among neighbors, supporting
+`scope=record|group` and `OVL:...` identifiers) without reindexing. Non-OpenAlex records use explicit
 `OVL:doi:<doi>` / `OVL:arxiv:<arxiv_id>` identifiers and automatically promote
 to `W...` with alias redirects when OpenAlex IDs arrive later. Sidecar metadata
 (`lithub_enrichment`) is opt-in via `?select=...,lithub_enrichment` or

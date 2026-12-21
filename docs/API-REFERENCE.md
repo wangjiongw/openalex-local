@@ -2,7 +2,7 @@
 
 [中文](API-REFERENCE.zh-CN.md) · [Documentation](INDEX.md)
 
-Contract version: v0.9.0. Interface review: 2026-12-16. Public contracts and installation evidence are maintained separately.
+Contract version: v1.0.0. Interface review: 2026-12-21. Public contracts and installation evidence are maintained separately.
 
 ## Contents
 
@@ -25,7 +25,7 @@ Contract version: v0.9.0. Interface review: 2026-12-16. Public contracts and ins
 
 ## 1. Connect and choose a route
 
-This reference describes the **v0.9.0** HTTP contract. Installations publish their own metadata, indexes and optional sources (including the optional [permanent Overlay](OVERLAY.md)). Check `/readyz` and `/capabilities` before assuming a feature or dataset is available. Use `/v1` for local application examples; `/{entity}` offers a supported subset of the official-style API, not full parity.
+This reference describes the **v1.0.0** HTTP contract. Installations publish their own metadata, indexes and optional sources (including the optional [permanent Overlay](OVERLAY.md)). Check `/readyz` and `/capabilities` before assuming a feature or dataset is available. Use `/v1` for local application examples; `/{entity}` offers a supported subset of the official-style API, not full parity.
 
 Set `BASE_URL` to your service origin, without a trailing slash. `127.0.0.1` reaches the caller's own network namespace. Another Pod must use the **service Pod's reachable IP or DNS name**, not its own loopback. All application requests use the API HTTP port; clients do not connect directly to ClickHouse or Manticore.
 
@@ -85,7 +85,7 @@ All routes below are GET unless marked POST. Generic `{entity}` values are liste
 | Method | Route | Parameters / body |
 | --- | --- | --- |
 | GET | `/healthz`, `/readyz`, `/status`, `/capabilities`, `/metrics` | optional `format=prometheus\|json` on `/metrics` |
-| GET | `/v1/{entity}` | search/filter/paging/folding + optional `include_overlay=true`, `include_lithub=false` on works (section 4) |
+| GET | `/v1/{entity}` | search/filter/paging/folding + optional `include_overlay=true`, `overlay_only=false`, `include_lithub=false` on works (section 4) |
 | GET | `/v1/{entity}/{identifier}` | `select`, optional `include_overlay`, `include_lithub` (works) |
 | GET | `/v1/works/lookup` | `identifier`, `scheme=doi\|pmid\|pmcid\|openalex\|arxiv`, `select`, `include_overlay`, `include_lithub` |
 | GET | `/v1/{entity}/lookup` | `identifier`, `scheme=openalex`, `select` |
@@ -101,6 +101,7 @@ All routes below are GET unless marked POST. Generic `{entity}` values are liste
 | GET | `/v1/works/{work_id}/citations` | `per_page`, `cursor`, `select`, `scope=record\|group` |
 | GET | `/v1/works/{work_id}/related-works` | `select` |
 | GET | `/v1/works/{work_id}/citation-counts` | `scope=record\|group` |
+| GET | `/v1/works/{work_id}/citation-network` | `scope=record\|group`, `max_references`, `max_citations`, `sort=impact\|recent`, `include_overlay`, `include_lithub` |
 | POST | `/v1/references/match` | `{"references":[...]}`; query `search_scope` |
 | GET | `/v1/works/{work_id}/version-group` | — |
 | GET | `/v1/works/{work_id}/version-candidates` | `relationship_release`, `cursor`, `per_page` |
@@ -247,6 +248,7 @@ curl -fsS -X POST "$BASE_URL/v1/works/batch?select=id,doi,title" \
 | `citations` | Incoming edges: imported works whose references point to this work |
 | `related-works` | Source `related_works`, not newly computed similarity |
 | `citation-counts` | Source and local-edge counts for diagnosis |
+| `citation-network` | Bounded local citation lineage subgraph (`nodes` + `edges` including neighbor `cross_citation` links) |
 
 References/citations use `per_page=25` (1–100), `cursor`, `select`. Use canonical `W` + digits in relation paths. Each result is `{id, resolved, work}`; resolved targets carry full/projected metadata, unresolved targets have `work=null` and preserve the ID. Keep reading until `meta.next_cursor` is null. `related-works` accepts only `select` and returns the snapshot list with `meta.method=snapshot_related_works`.
 

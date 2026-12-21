@@ -2,10 +2,11 @@
 
 [English](CHANGELOG.md) · [文档导航](docs/INDEX.zh-CN.md)
 
-## 版本演进与核心差异总览（`v0.1.0` → `v0.9.0`）
+## 版本演进与核心差异总览（`v0.1.0` → `v1.0.0`）
 
 | 版本 | 里程碑定位 | 数据与索引范围 | 版本合并与引用处理 | 核心接口与检索特点 |
 | --- | --- | --- | --- | --- |
+| **v1.0.0** | 社区功能完备稳定收尾版：引文网络、`overlay_only` 与五工作区 UI | 完全复用冻结 `oa_full_*`、封存 `oa_mc_*`、衍生表与 `oa_overlay`（零重建） | 零重索引只读引文脉络子图（`record`/`group` 切换与邻居互引边） | `GET /v1/works/{work_id}/citation-network`、`overlay_only=true`、严格 CSP 五大工作区前端（双主题、纯 SVG 引文图谱、可配置 `ui` 品牌与外部馆藏入口、可读 Overlay 水位线表格） |
 | **v0.9.0** | 永久可压缩增量 Overlay 与闭环注入 | 冻结 `oa_full_*` 与封存 `oa_mc_*` 零改动；独立 `oa_overlay` + `oa_overlay_works_rt`（高位 `docid >= 2^60`） | 显式 `OVL:doi:`/`OVL:arxiv:` 标识、自动 `OVL -> W` 晋升与别名重定向、底库旧 ID 零重复抑制 | Fail-Closed `X-Ingest-Key` 异步 `/v1/overlay/{batches,records,compact,status}`、单写者 `overlay-worker` 与 CLI、`scheme=arxiv`、按需 `lithub_enrichment` 虚拟字段、`?include_overlay=false`、Web UI Overlay／ESKS／全文徽章 |
 | **v0.8.2** | Web 科研检索与分析工作台专项升级 | 完全复用 v0.8.0/v0.8.1 元数据、索引与衍生表（零重建） | 一键引用复制栏、纯 SVG `counts_by_year` 趋势图、按需 `/citation-counts` 核验、学者工作区 Top 10 折叠代表作 | 原生 ES Module 模块化（`app.js`/`ui_format.js`/`ui_state.js`/`ui_tools.js`）、已选条件胶囊标签、实体消歧浮层、内联摘要预览、批量查询／书目匹配／收藏历史／`/metrics` 监控工作台 |
 | **v0.8.1** | 配置运维加固、Agent 高并发优化与 v0.8 收口 | 完全复用 v0.8.0 元数据、索引与衍生表（零重建） | 导出虚拟字段增强、Web UI 折叠/`scope=group`/诊断徽标 | 配置/Manifest/热点 LRU 缓存、`manticore_broad_threads` 可调、`per_worker_concurrency`、`GET /metrics`、读写分级保护、无状态自愈、`oa index`/`oa config audit`/`oa state prune` |
@@ -18,6 +19,13 @@
 | **v0.1.0–v0.2.0rc1** | 本地 OpenAlex 快照基线与社区化拆分 | ClickHouse 全量元数据 + 引用边 + 可选 Manticore | 无 | 核心 `/v1/*` 与官方风格路由、MIT 社区架构、Linux x86_64/ARM64 原生引擎 |
 
 ---
+
+## v1.0.0（2026-12-21）
+
+- **社区功能完备稳定收尾里程碑**（零重建、无需重启 ClickHouse/Manticore）：
+  - **只读有界引文网络（`GET /v1/works/{work_id}/citation-network`）**：返回中心文献、按影响力或年份排序的前驱参考文献、施引文献及子图内部邻居互引边（支持 `scope=record|group`、`sort=impact|recent`、`include_overlay`、`include_lithub`）。
+  - **仅 Overlay 增量查询与浏览（`overlay_only=true`）**：`/v1/works` 与 `/works` 支持仅查 `oa_overlay_works_rt` 或直接按最近更新浏览 `oa_overlay.overlay_works`。
+  - **五大工作区严格 CSP Web 界面与可配置实例品牌**：文献检索（`/?query=...` 深链自动执行、三态数据口径切换）、纯 SVG 交互式引文网络（`ui_network.js`、`ui_charts.js`、`ui_icons.js`）、学者与实体名录、批量工作台与持久导出、数据底座与可读增量水位线监控；社区默认采用中性 `OpenAlex Local` 品牌，并支持通过 `config/local.json` 的 `ui.*` 配置专属品牌与可选外部馆藏互跳。
 
 ## v0.9.0（2026-12-16）
 

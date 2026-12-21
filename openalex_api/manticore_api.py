@@ -160,10 +160,14 @@ def _rewrite_suppressed_id_filters(node, suppressed_map):
     return node
 
 
-def listing(entity, body, select, page, per_page, cursor, count, scores, search_scope, meta, include_overlay=True):
+def listing(entity, body, select, page, per_page, cursor, count, scores, search_scope, meta, include_overlay=True, overlay_only=False):
     from .api import backend, selected, require_search
     started = time.perf_counter()
     cfg = _cfg()
+    if overlay_only and entity != "works":
+        raise ValueError("overlay_only applies only to works")
+    if overlay_only and not include_overlay:
+        raise ValueError("overlay_only cannot be combined with include_overlay=false")
     if entity != "works":
         def validate(node):
             if not isinstance(node, dict):
@@ -182,6 +186,8 @@ def listing(entity, body, select, page, per_page, cursor, count, scores, search_
     fp_spec = dict(entity=entity, body=body, select=select, per_page=per_page, count=count, search_scope=search_scope)
     if entity == "works" and not include_overlay:
         fp_spec["include_overlay"] = False
+    if entity == "works" and overlay_only:
+        fp_spec["overlay_only"] = True
     fp = fingerprint(fp_spec)
     payload = None
     if cursor and cursor != "*":
@@ -208,14 +214,36 @@ def listing(entity, body, select, page, per_page, cursor, count, scores, search_
         and bool(ovl_state.get("manticore_table"))
     )
     tables = [s["index"] for s in segments]
-    if use_overlay and ovl_state["manticore_table"] not in tables:
+    if overlay_only:
+        if not use_overlay:
+            return dict(
+                meta=dict(
+                    generation=meta["generation"],
+                    search_build=manifest["build"],
+                    complete=False,
+                    global_search_complete=False,
+                    search_scope=search_scope,
+                    published_scopes=manifest["ready_scopes"],
+                    **coverage(manifest),
+                    indexed_entities=0,
+                    count=0,
+                    count_relation="eq",
+                    per_page=per_page,
+                    next_cursor=None,
+                    overlay={"included": True, "overlay_only": True, "works_count": 0, "overlay_hit_ids": []},
+                ),
+                results=[],
+                group_by=None,
+            )
+        tables = [ovl_state["manticore_table"]]
+    elif use_overlay and ovl_state["manticore_table"] not in tables:
         tables.append(ovl_state["manticore_table"])
     offset = 0 if payload else (page - 1) * per_page
     native = search_request(entity, body, tables, per_page, offset,
                             payload["scroll"] if payload else None, manifest.get("physical_layout", "legacy"))
     from .identity_filters import apply as identity_prefilter, search as identity_search
     lookup = identity_prefilter(native, body, manifest, b)
-    if use_overlay:
+    if use_overlay and not overlay_only:
         sup_ids = overlay_store.suppressed_base_ids(b)
         if sup_ids:
             sup_map = {n: overlay_store.overlay_manticore_docid(f"W{n}") for n in sup_ids}
@@ -270,15 +298,21 @@ def listing(entity, body, select, page, per_page, cursor, count, scores, search_
             record = dict(record, relevance_score=h.get("_score"))
         records.append(selected(record, select))
     bounded = count == "bounded" and total > 10000
+    indexed_cnt = (
+        int(ovl_state.get("works_count") or 0)
+        if overlay_only
+        else sum(s["count"] for s in segments) + (int(ovl_state.get("works_count") or 0) if use_overlay else 0)
+    )
     meta_out = dict(generation=meta["generation"], search_build=manifest["build"], complete=False, global_search_complete=False,
         search_scope=search_scope, published_scopes=manifest["ready_scopes"], **coverage(manifest),
-        indexed_entities=sum(s["count"] for s in segments) + (int(ovl_state.get("works_count") or 0) if use_overlay else 0),
+        indexed_entities=indexed_cnt,
         count=10000 if bounded else total,
         count_relation="gte" if bounded else "eq", per_page=per_page, next_cursor=next_cursor)
     if entity == "works":
         if use_overlay:
             meta_out["overlay"] = {
                 "included": True,
+                "overlay_only": bool(overlay_only),
                 "generation": ovl_state.get("overlay_generation"),
                 "works_count": int(ovl_state.get("works_count") or 0),
                 "suppressed_base_count": int(ovl_state.get("suppressed_base_count") or 0),

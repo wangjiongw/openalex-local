@@ -1,295 +1,510 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="color-scheme" content="light">
-  <title>OpenAlex · 本地科研文献库</title>
-  <link rel="stylesheet" href="/assets/app.css">
-  <script type="module" src="/assets/app.js"></script>
+  <title>OpenAlex Local · 本地文献检索与引文工作台</title>
+  <link rel="stylesheet" href="./assets/app.css?v=1.0.0">
+  <script type="module" src="./assets/app.js?v=1.0.0"></script>
 </head>
 <body>
-  <header class="masthead">
-    <div class="masthead-left">
-      <a class="brand" href="/" aria-label="OpenAlex 本地科研文献库首页">
-        <span class="mark">oa</span>
-        <span class="brand-text">OpenAlex <small>本地科研文献库</small></span>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="主工作台导航">
+      <a class="sidebar-brand" href="/" aria-label="OpenAlex Local 首页">
+        <div class="brand-emblem" id="brand-emblem" aria-hidden="true">OA</div>
+        <div class="brand-copy">
+          <div class="brand-title" id="brand-title">OpenAlex Local</div>
+          <div class="brand-sub" id="brand-subtitle">本地文献检索与引文工作台</div>
+        </div>
       </a>
-      <div class="archive-pill" aria-label="当前快照与数据版本">
-        <strong id="snapshot-date">本地快照</strong>
-        <span id="generation">尚未连接</span>
+
+      <div class="nav-section">
+        <div class="nav-group-label">检索与发现</div>
+        <button type="button" class="nav-item active" data-view="search" id="nav-view-search">
+          <span class="nav-icon" data-icon="search"></span>
+          <span class="nav-text">文献检索</span>
+          <span class="nav-pill" id="nav-works-pill">—</span>
+        </button>
+        <button type="button" class="nav-item" data-view="network" id="nav-view-network">
+          <span class="nav-icon" data-icon="network"></span>
+          <span class="nav-text">引文网络</span>
+          <span class="nav-pill" id="nav-network-pill">图谱</span>
+        </button>
+        <button type="button" class="nav-item" data-view="entities" id="nav-view-entities">
+          <span class="nav-icon" data-icon="users"></span>
+          <span class="nav-text">学者与实体</span>
+          <span class="nav-pill" id="entity-count">21</span>
+        </button>
       </div>
-    </div>
-    <nav class="header-right" aria-label="科研工作台工具">
-      <button type="button" class="quiet nav-btn" data-workbench-tab="batch" aria-pressed="false" hidden id="btn-wb-batch">批量查询</button>
-      <button type="button" class="quiet nav-btn" data-workbench-tab="match" aria-pressed="false" hidden id="btn-wb-match">书目匹配</button>
-      <button type="button" class="quiet nav-btn" data-workbench-tab="library" aria-pressed="false" hidden id="btn-wb-library">收藏与历史 <span id="basket-badge" class="badge-pill"></span></button>
-      <button type="button" class="quiet nav-btn" data-workbench-tab="monitor" aria-pressed="false" hidden id="btn-wb-monitor">服务监控</button>
-      <span class="local-label">LOCAL ARCHIVE</span>
-      <button id="disconnect" class="quiet" hidden>断开连接</button>
-    </nav>
-  </header>
 
-  <main>
-    <h1 id="page-title" class="sr-only">本地文献检索</h1>
-
-    <section id="connection" class="connection" aria-labelledby="connect-title">
-      <div>
-        <p class="eyebrow">检索 · 计量 · 追溯 · 导出</p>
-        <h2 id="connect-title">连接你的本地文献库</h2>
-        <p>启用认证的部署需输入 API 密钥；内部免密部署会自动连接。密钥仅保留在当前标签页会话中。</p>
+      <div class="nav-section">
+        <div class="nav-group-label">科研工作台</div>
+        <button type="button" class="nav-item" data-view="workbench" id="nav-view-workbench">
+          <span class="nav-icon" data-icon="layers"></span>
+          <span class="nav-text">批量与导出</span>
+          <span class="nav-pill" id="basket-badge"></span>
+        </button>
       </div>
-      <form id="connect-form">
-        <label for="api-key">API 密钥</label>
-        <div class="input-action">
-          <input id="api-key" type="password" autocomplete="off" placeholder="启用认证时填写 API 密钥">
-          <button type="submit">连接</button>
+
+      <div class="nav-section">
+        <div class="nav-group-label">系统与底座</div>
+        <button type="button" class="nav-item" data-view="foundation" id="nav-view-foundation">
+          <span class="nav-icon" data-icon="database"></span>
+          <span class="nav-text">数据底座与增量</span>
+          <span class="nav-pill" id="nav-overlay-pill">—</span>
+        </button>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="ext-portal-label">关联系统</div>
+        <a id="link-lithub-ui" class="portal-link-2line" href="#" target="_blank" rel="noopener noreferrer" hidden>
+          <span class="portal-row-top">
+            <span class="portal-dot portal-lh"></span>
+            <span class="portal-name" id="label-lithub-ui">关联文献馆藏</span>
+            <span class="portal-arrow">↗</span>
+          </span>
+          <span class="portal-host-sub" id="host-lithub-ui">全文与文件管理中台</span>
+        </a>
+        <a id="link-api-docs" class="portal-link-2line" href="/docs" target="_blank" rel="noopener noreferrer">
+          <span class="portal-row-top">
+            <span class="portal-dot portal-api"></span>
+            <span class="portal-name">OpenAPI 接口规范</span>
+            <span class="portal-arrow">↗</span>
+          </span>
+          <span class="portal-host-sub">本地只读检索与引文契约 · /docs</span>
+        </a>
+        <div class="daemon-mini-bar" aria-label="当前快照与数据版本">
+          <span class="brand-dot" id="live-dot"></span>
+          <div class="daemon-mini-copy">
+            <div class="small"><strong id="snapshot-date">本地快照</strong> · <span id="service-version"></span></div>
+            <div class="mono muted xsmall" id="generation">尚未连接</div>
+          </div>
         </div>
-      </form>
-    </section>
+      </div>
+    </aside>
 
-    <p id="message" role="status" aria-live="polite"></p>
-
-    <div id="workspace" hidden>
-      <section class="collection-status" aria-label="数据覆盖与可用状态">
-        <div class="stat-pill"><strong id="works-count">—</strong><span>作品</span></div>
-        <div class="stat-pill"><strong id="authors-count">—</strong><span>作者</span></div>
-        <div class="stat-pill"><strong id="entity-count">21</strong><span>实体</span></div>
-        <p id="availability"></p>
-        <button id="refresh-status" type="button" class="quiet">刷新状态</button>
-      </section>
-
-      <section id="workbench-panel" class="workbench-panel" aria-labelledby="workbench-title" hidden>
-        <div class="workbench-head">
-          <h2 id="workbench-title">科研工作台</h2>
-          <button type="button" id="workbench-close" class="quiet">关闭 ✕</button>
+    <div class="main-column">
+      <header class="topbar">
+        <div class="topbar-heading">
+          <h1 class="page-heading" id="topbar-view-title">文献检索与探索</h1>
+          <span class="stage-pill" id="topbar-stage-pill">快照 + 持续增量</span>
         </div>
-        <div id="workbench-body"></div>
-      </section>
 
-      <section class="search-panel" aria-label="文献查询">
-        <form id="search-form">
-          <div class="source-controls">
-            <label>数据来源
-              <select id="data-source">
-                <option value="openalex">OpenAlex</option>
-                <option value="arxiv">arXiv · 独立来源</option>
-              </select>
-            </label>
-            <label id="arxiv-category-label" hidden>arXiv 分类
-              <input id="arxiv-category" placeholder="例如 cs.AI 或 physics.ao-ph">
-            </label>
-            <label id="arxiv-author-label" hidden>作者姓名
-              <input id="arxiv-author" maxlength="500" placeholder="可与题名组合">
-            </label>
-            <span class="shortcut-hint subtle">按 <kbd>/</kbd> 快速聚焦搜索</span>
-          </div>
-
-          <div class="search-line">
-            <label class="sr-only" for="entity">实体类型</label>
-            <select id="entity"></select>
-            <label class="sr-only" for="query">题名、作者或标识符</label>
-            <input id="query" placeholder="输入题名、摘要关键词、DOI 或 OpenAlex ID" autocomplete="off">
-            <button id="search-button" type="submit">查找 <span aria-hidden="true">↗</span></button>
-          </div>
-
-          <div class="filters primary-filters">
-            <label>检索范围
-              <select id="search-scope">
-                <option value="available">全部已上线范围</option>
-                <option value="earth_sciences">广义地球科学</option>
-                <option value="metadata">全部已导入元数据</option>
-              </select>
-            </label>
-            <label>检索字段
-              <select id="search-field">
-                <option value="all">题名与摘要</option>
-                <option value="title">题名</option>
-                <option value="abstract">摘要</option>
-                <option value="title_abstract_keywords">题名、摘要与关键词</option>
-                <option value="author">作者姓名</option>
-                <option value="institution">机构名称</option>
-                <option value="source">期刊与来源</option>
-              </select>
-            </label>
-            <label>年份
-              <input id="year" placeholder="例如 2020..2026" inputmode="text">
-            </label>
-            <label>排序
-              <select id="sort">
-                <option value="">相关性</option>
-                <option value="year:desc">年份：从新到旧</option>
-                <option value="cited_by_count:desc">被引数：从高到低</option>
-                <option value="group_cited_by_groups:desc">去重群被引：从高到低</option>
-              </select>
-            </label>
-          </div>
-
-          <details id="advanced-filters" class="disclosure">
-            <summary>高级筛选 <span id="advanced-summary">作者、机构、主题、期刊与开放获取</span></summary>
-            <div class="filters advanced-grid">
-              <label>作者姓名
-                <input id="author-query" placeholder="可与题名、年份组合" maxlength="500">
-              </label>
-              <label class="suggest-wrap">作者身份
-                <input id="author-id-filter" list="author-options" placeholder="选择作者身份或输入 A…" autocomplete="off">
-                <datalist id="author-options"></datalist>
-                <div id="author-suggest" class="suggest-menu" hidden></div>
-              </label>
-              <label class="suggest-wrap">机构
-                <input id="institution-filter" list="institution-options" placeholder="选择机构或输入 I…" autocomplete="off">
-                <datalist id="institution-options"></datalist>
-                <div id="institution-suggest" class="suggest-menu" hidden></div>
-              </label>
-              <label id="author-affiliation-label" hidden>作者所属机构检索
-                <input id="author-affiliation-filter" placeholder="按机构名称筛选作者" maxlength="300" disabled>
-              </label>
-              <label>Domain
-                <select id="domain-filter"><option value="">全部领域</option></select>
-              </label>
-              <label>Field
-                <select id="field-filter"><option value="">全部学科</option></select>
-              </label>
-              <label>Subfield
-                <select id="subfield-filter"><option value="">全部子学科</option></select>
-              </label>
-              <label>作者所属国家
-                <input id="country-filter" list="country-options" placeholder="输入名称选择或填写 US" maxlength="100">
-                <datalist id="country-options"></datalist>
-              </label>
-              <label>许可
-                <input id="license-filter" list="license-options" placeholder="例如 cc-by" maxlength="100">
-                <datalist id="license-options"></datalist>
-              </label>
-              <label>语言
-                <input id="language-filter" list="language-options" placeholder="输入名称选择或填写 en" maxlength="100">
-                <datalist id="language-options"></datalist>
-              </label>
-              <label class="suggest-wrap">Topic 名称或 ID
-                <input id="topic-filter" list="topic-options" placeholder="输入名称选择主题" maxlength="300" autocomplete="off">
-                <datalist id="topic-options"></datalist>
-                <div id="topic-suggest" class="suggest-menu" hidden></div>
-              </label>
-              <label class="check">
-                <input id="primary-topic" type="checkbox">仅主 Topic
-              </label>
-              <label class="suggest-wrap">期刊名称或 ID
-                <input id="source-filter" list="source-options" placeholder="输入名称选择期刊" maxlength="300" autocomplete="off">
-                <datalist id="source-options"></datalist>
-                <div id="source-suggest" class="suggest-menu" hidden></div>
-              </label>
-              <label>文献类型
-                <select id="type-filter">
-                  <option value="">全部类型</option>
-                  <option value="article">Article</option>
-                  <option value="review">Review</option>
-                  <option value="book-chapter">Book chapter</option>
-                  <option value="preprint">Preprint</option>
-                </select>
-              </label>
-              <label>地学集合
-                <select id="earth-group">
-                  <option value="">已上线集合</option>
-                  <option value="01_core_journals">核心地学期刊</option>
-                  <option value="02_broad_interdisciplinary">泛地学及交叉学科</option>
-                  <option value="03_author_supported">作者证据扩展</option>
-                </select>
-              </label>
-              <label class="check">
-                <input id="oa-only" type="checkbox">仅开放获取
-              </label>
-            </div>
-          </details>
+        <form class="quick-search" id="quick-jump-form" autocomplete="off">
+          <input
+            type="search"
+            id="quick-jump-input"
+            placeholder="DOI / W-ID / OVL:... / arXiv / 题名关键词 (/)"
+            aria-label="全局快速直达"
+          >
+          <button type="submit" class="btn btn-sm btn-accent">直达</button>
         </form>
 
-        <div class="query-tools">
-          <button id="clear-filters" type="button" class="quiet">清空筛选</button>
-          <label class="check" id="fold-versions-label">
-            <input id="fold-versions" type="checkbox" disabled>折叠重复版本
-          </label>
-          <span id="filter-summary" class="subtle" role="status"></span>
-          <span id="query-timing" class="subtle timing-pill"></span>
+        <div class="topbar-controls">
+          <span class="status-capsule">
+            <span id="availability-short">连接中…</span>
+            <span class="tip-trigger" id="availability-tip" data-tip="读取本地快照与增量状态中">
+              <span data-icon="help"></span>
+            </span>
+          </span>
+          <button type="button" id="btn-theme-toggle" class="btn btn-ghost btn-sm" title="切换羊皮纸浅色 / 深海夜曲暗色主题">
+            <span id="theme-icon-slot" data-icon="moon"></span>
+            <span id="theme-label-slot">暗色</span>
+          </button>
+          <button type="button" id="refresh-status" class="btn btn-primary btn-sm" title="刷新快照与 Overlay 增量状态">刷新</button>
+          <button type="button" id="disconnect" class="btn btn-ghost btn-sm" hidden>锁屏</button>
         </div>
-        <div id="active-chips" class="active-chips" aria-label="已启用的筛选条件"></div>
-        <div class="search-hints">
-          <p id="search-note" class="subtle"></p>
-          <p id="coverage-note" class="subtle"></p>
+      </header>
+
+      <p id="message" class="alert-banner" role="status" aria-live="polite"></p>
+      <p id="availability" class="sr-only"></p>
+
+      <section id="connection" class="modal-backdrop" aria-labelledby="connect-title" role="dialog" aria-modal="true" hidden>
+        <div class="modal-card connection-card">
+          <div class="modal-eyebrow">LITATLAS · 文献检索与引文中台</div>
+          <h2 id="connect-title">输入访问密钥</h2>
+          <p class="muted small">当前实例已启用访问认证，请输入 API 密钥（仅保存在当前会话标签页中）。</p>
+          <form id="connect-form">
+            <label for="api-key" class="form-label">API 访问密钥</label>
+            <div class="input-action">
+              <input id="api-key" class="form-input" type="password" autocomplete="off" placeholder="输入访问密钥…">
+              <button type="submit" class="btn btn-primary">进入中台</button>
+            </div>
+          </form>
         </div>
       </section>
 
-      <details id="export-panel" class="search-panel export-panel disclosure">
-        <summary id="export-title">批量导出与任务 <span>导出匹配结果或勾选文献，查看下载文件</span></summary>
-        <p class="subtle">固定当前数据与索引版本，按稳定 ID 顺序导出；不按页面相关度排序。任务与文件保留在服务器。</p>
-        <div class="filters">
-          <label>格式
-            <select id="export-format">
-              <option value="jsonl.gz">完整 JSONL.gz</option>
-              <option value="csv">CSV</option>
-              <option value="doi.txt">DOI 清单</option>
-              <option value="ids.txt">来源 ID 清单</option>
-            </select>
-          </label>
-          <label>JSON 顶层字段（留空为全部）
-            <input id="export-select" placeholder="id,doi,title,authorships,citation_counts_summary">
-          </label>
-          <label>CSV 列（留空使用默认）
-            <input id="export-columns" placeholder="id,doi,title,authors,abstract,is_oa,dedup_cited_by_groups">
-          </label>
-        </div>
-        <div class="detail-actions">
-          <button type="button" id="export-query" class="secondary">导出全部匹配文献</button>
-          <button type="button" id="export-selected" class="secondary">导出勾选文献</button>
-          <button type="button" id="select-page" class="secondary">勾选当前已加载文献</button>
-          <button type="button" id="refresh-exports" class="quiet">刷新任务</button>
-        </div>
-        <p id="selected-count" class="subtle" role="status">当前结果已勾选 0 篇文献。</p>
-        <p id="export-note" class="subtle" role="status"></p>
-        <div id="export-jobs" aria-live="polite"></div>
-      </details>
+      <main id="workspace" class="view-container">
+        <!-- ==================== VIEW 1: 文献检索 (Search) ==================== -->
+        <section id="view-search" class="atlas-view" aria-label="文献检索与探索">
+          <div class="card search-panel">
+            <form id="search-form">
+              <div class="search-top-bar">
+                <div class="mode-segmented" role="group" aria-label="数据源与增量口径">
+                  <button type="button" class="seg-btn active" data-data-mode="merged">快照 + 持续增量</button>
+                  <button type="button" class="seg-btn" data-data-mode="baseline">仅冻结快照底库</button>
+                  <button type="button" class="seg-btn" data-data-mode="overlay_only">仅最新增量 (Overlay)</button>
+                  <button type="button" class="seg-btn" data-data-mode="arxiv">arXiv 独立源</button>
+                </div>
 
-      <div class="library-layout">
-        <aside class="collections">
-          <h2>检索类型 <span>COLLECTIONS</span></h2>
-          <div id="collections"></div>
-          <details id="other-collections" class="disclosure">
-            <summary>更多实体 <span>按 ID 读取详情</span></summary>
-            <div id="metadata-collections"></div>
-          </details>
-          <p class="subtle">名称搜索按已发布索引开放；DOI / ID 定位和引用目标读取覆盖全库元数据。</p>
-        </aside>
+                <label class="sr-only" for="data-source">数据来源</label>
+                <select id="data-source" class="sr-only" tabindex="-1">
+                  <option value="openalex">OpenAlex</option>
+                  <option value="arxiv">arXiv · 独立来源</option>
+                </select>
 
-        <section class="results" aria-labelledby="results-title">
-          <div class="section-heading">
-            <h2 id="results-title">查找结果</h2>
-            <span id="result-count"></span>
+                <div class="search-top-meta">
+                  <span id="overlay-freshness-pill" class="badge badge-violet" hidden>Overlay 就绪</span>
+                  <span class="kbd-hint">按 <kbd>/</kbd> 聚焦检索</span>
+                  <span class="tip-trigger" id="search-help-tip" data-tip="支持题名、摘要关键词、作者及组合筛选；输入 DOI、W-ID、OVL:... 或 arXiv ID 直接精准定位单篇记录。">
+                    <span data-icon="help"></span>
+                  </span>
+                </div>
+              </div>
+
+              <div class="search-line">
+                <label class="sr-only" for="entity">实体类型</label>
+                <select id="entity" class="filter-select entity-select"></select>
+                <label class="sr-only" for="query">检索词或文献标识符</label>
+                <input id="query" class="search-main-input" placeholder="输入题名、摘要关键词、DOI、W-ID、OVL:... 或 arXiv ID" autocomplete="off">
+                <button id="search-button" type="submit" class="btn btn-primary search-submit-btn">
+                  <span data-icon="search"></span>
+                  <span>检索</span>
+                </button>
+              </div>
+
+              <div class="arxiv-bar" id="arxiv-inline-bar" hidden>
+                <label id="arxiv-category-label">arXiv 分类
+                  <input id="arxiv-category" class="filter-input" placeholder="例如 cs.AI 或 physics.ao-ph">
+                </label>
+                <label id="arxiv-author-label">arXiv 作者
+                  <input id="arxiv-author" class="filter-input" maxlength="500" placeholder="可与题名关键词组合">
+                </label>
+              </div>
+
+              <div class="filters primary-filters">
+                <label>检索范围
+                  <select id="search-scope" class="filter-select">
+                    <option value="available">全部已上线范围</option>
+                    <option value="earth_sciences">广义地球科学</option>
+                    <option value="metadata">全部已导入元数据</option>
+                  </select>
+                </label>
+                <label>检索字段
+                  <select id="search-field" class="filter-select">
+                    <option value="all">题名与摘要</option>
+                    <option value="title">题名</option>
+                    <option value="abstract">摘要</option>
+                    <option value="title_abstract_keywords">题名、摘要与关键词</option>
+                    <option value="author">作者姓名</option>
+                    <option value="institution">机构名称</option>
+                    <option value="source">期刊与来源</option>
+                  </select>
+                </label>
+                <label>发表年份
+                  <input id="year" class="filter-input" placeholder="例如 2020..2026" inputmode="text">
+                </label>
+                <label>排序方式
+                  <select id="sort" class="filter-select">
+                    <option value="">相关性</option>
+                    <option value="year:desc">年份：从新到旧</option>
+                    <option value="cited_by_count:desc">被引数：从高到低</option>
+                    <option value="group_cited_by_groups:desc">去重群被引：从高到低</option>
+                  </select>
+                </label>
+              </div>
+
+              <details id="advanced-filters" class="disclosure">
+                <summary>
+                  <span data-icon="filter"></span>
+                  <span>高级筛选</span>
+                  <span id="advanced-summary" class="muted small">作者、机构、主题、期刊与学科分类</span>
+                </summary>
+                <div class="filters advanced-grid">
+                  <label>作者姓名
+                    <input id="author-query" class="filter-input" placeholder="发表时署名（可组合题名）" maxlength="500">
+                  </label>
+                  <label class="suggest-wrap">作者身份 (Author ID)
+                    <input id="author-id-filter" class="filter-input" list="author-options" placeholder="输入姓名检索或填 A…" autocomplete="off">
+                    <datalist id="author-options"></datalist>
+                    <div id="author-suggest" class="suggest-menu" hidden></div>
+                  </label>
+                  <label class="suggest-wrap">研究机构 (Institution)
+                    <input id="institution-filter" class="filter-input" list="institution-options" placeholder="输入机构名或填 I…" autocomplete="off">
+                    <datalist id="institution-options"></datalist>
+                    <div id="institution-suggest" class="suggest-menu" hidden></div>
+                  </label>
+                  <label id="author-affiliation-label" hidden>学者所属机构检索
+                    <input id="author-affiliation-filter" class="filter-input" placeholder="按机构名称筛选学者" maxlength="300" disabled>
+                  </label>
+                  <label class="suggest-wrap">主题 (Topic)
+                    <input id="topic-filter" class="filter-input" list="topic-options" placeholder="输入主题名称或填 T…" maxlength="300" autocomplete="off">
+                    <datalist id="topic-options"></datalist>
+                    <div id="topic-suggest" class="suggest-menu" hidden></div>
+                  </label>
+                  <label class="suggest-wrap">期刊与来源 (Source)
+                    <input id="source-filter" class="filter-input" list="source-options" placeholder="输入期刊名称或填 S…" maxlength="300" autocomplete="off">
+                    <datalist id="source-options"></datalist>
+                    <div id="source-suggest" class="suggest-menu" hidden></div>
+                  </label>
+                  <label>文献类型
+                    <select id="type-filter" class="filter-select">
+                      <option value="">全部类型</option>
+                      <option value="article">Article (期刊论文)</option>
+                      <option value="review">Review (综述)</option>
+                      <option value="preprint">Preprint (预印本)</option>
+                      <option value="book-chapter">Book chapter (章节)</option>
+                    </select>
+                  </label>
+                  <label>地学集合分层
+                    <select id="earth-group" class="filter-select">
+                      <option value="">全部已上线集合</option>
+                      <option value="01_core_journals">核心地学期刊</option>
+                      <option value="02_broad_interdisciplinary">泛地学及交叉学科</option>
+                      <option value="03_author_supported">作者证据扩展</option>
+                    </select>
+                  </label>
+                  <label>领域 (Domain)
+                    <select id="domain-filter" class="filter-select"><option value="">全部领域</option></select>
+                  </label>
+                  <label>学科 (Field)
+                    <select id="field-filter" class="filter-select"><option value="">全部学科</option></select>
+                  </label>
+                  <label>子学科 (Subfield)
+                    <select id="subfield-filter" class="filter-select"><option value="">全部子学科</option></select>
+                  </label>
+                  <label>国家/地区代码
+                    <input id="country-filter" class="filter-input" list="country-options" placeholder="两位代码，如 CN / US" maxlength="100">
+                    <datalist id="country-options"></datalist>
+                  </label>
+                  <label>语言代码
+                    <input id="language-filter" class="filter-input" list="language-options" placeholder="两位代码，如 en / zh" maxlength="100">
+                    <datalist id="language-options"></datalist>
+                  </label>
+                  <label>开放许可
+                    <input id="license-filter" class="filter-input" list="license-options" placeholder="例如 cc-by" maxlength="100">
+                    <datalist id="license-options"></datalist>
+                  </label>
+                  <label class="check-pill">
+                    <input id="primary-topic" type="checkbox">
+                    <span>仅匹配主 Topic</span>
+                  </label>
+                </div>
+              </details>
+            </form>
+
+            <div class="query-tools">
+              <label class="toggle-chip">
+                <input id="oa-only" type="checkbox">
+                <span>仅开放获取 (OA)</span>
+              </label>
+              <label class="toggle-chip" id="fold-versions-label">
+                <input id="fold-versions" type="checkbox" disabled>
+                <span>折叠重复版本</span>
+              </label>
+              <button id="clear-filters" type="button" class="btn btn-xs btn-ghost">清空筛选</button>
+              <span id="filter-summary" class="muted small" role="status"></span>
+              <span id="coverage-note" class="muted small coverage-inline"></span>
+              <span id="search-note" class="sr-only"></span>
+              <span id="query-timing" class="mono small timing-pill"></span>
+            </div>
+            <div id="active-chips" class="active-chips" aria-label="已启用的筛选条件"></div>
           </div>
-          <div id="results" aria-live="polite">
-            <div class="empty">
-              <span class="folio">01 / DISCOVER</span>
-              <h3>从一篇文献开始</h3>
-              <p>输入 DOI、OpenAlex ID 或主题词开始检索；也可使用顶栏“批量查询 / 书目匹配”一次处理多篇文献。</p>
+
+          <div class="atlas-workspace">
+            <section class="atlas-list-pane" aria-labelledby="results-title">
+              <div class="pane-toolbar">
+                <div class="pane-toolbar-left">
+                  <h2 id="results-title" class="pane-title">检索结果</h2>
+                  <span id="result-count" class="badge badge-neutral">尚未检索</span>
+                </div>
+                <div class="pane-toolbar-right">
+                  <span id="selected-count" class="muted xsmall" role="status">已勾选 0 篇</span>
+                  <button type="button" id="select-page" class="btn btn-xs btn-ghost" disabled>全选本页</button>
+                  <button type="button" id="btn-goto-export" class="btn btn-xs">批量导出 ↗</button>
+                </div>
+              </div>
+
+              <div id="results" class="results-stream" aria-live="polite">
+                <div class="empty-state">
+                  <span class="modal-eyebrow">01 / DISCOVER &amp; TRACE</span>
+                  <h3>跨亿级快照与 LitHub 持续增量的统一检索</h3>
+                  <p>输入关键词、DOI、OpenAlex ID 或 <code>OVL:...</code> 开始检索；也可切换上方口径直接浏览最新入库的增量文献，或切入「引文网络」探索学术源流。</p>
+                </div>
+              </div>
+              <div class="load-more-bar">
+                <button id="more-results" type="button" class="btn wide" hidden>加载下一页</button>
+              </div>
+            </section>
+
+            <section id="detail" class="atlas-inspector-pane" aria-label="完整记录详情">
+              <div class="empty-state">
+                <span class="modal-eyebrow">02 / INSPECT &amp; GRAPH</span>
+                <h3>文献详情、馆藏状态与引文入口</h3>
+                <p>在左侧选择任一记录，即可检视完整摘要、年度被引趋势、版本群关系、<code>ELH</code> 馆藏全文状态，并可一键展开时间轴引文网络或跳往 LitHub 精读全文。</p>
+              </div>
+            </section>
+          </div>
+        </section>
+
+        <!-- ==================== VIEW 2: 引文网络 (Citation Network) ==================== -->
+        <section id="view-network" class="atlas-view" aria-label="引文网络与学术脉络" hidden>
+          <div id="network-root"></div>
+        </section>
+
+        <!-- ==================== VIEW 3: 学者与实体 (Entities & Scholars) ==================== -->
+        <section id="view-entities" class="atlas-view" aria-label="学者与实体名录" hidden>
+          <div class="grid-2 entities-top-grid">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">已发布检索与目录实体</h2>
+                  <div class="card-subtitle">支持按名称检索或直接切回文献检索过滤关联论文</div>
+                </div>
+                <span class="badge badge-ok">名称可检</span>
+              </div>
+              <div id="collections" class="entity-directory-grid"></div>
+            </div>
+
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">学科层级快速导航 (Domain → Field → Subfield)</h2>
+                  <div class="card-subtitle">直接点选学科层级检索对应领域文献</div>
+                </div>
+              </div>
+              <div id="taxonomy-browser" class="taxonomy-browser-box">
+                <p class="muted small">连接后自动加载本地学科目录树…</p>
+              </div>
             </div>
           </div>
-          <button id="more-results" class="secondary wide" hidden>加载下一页</button>
+
+          <details id="other-collections" class="card disclosure">
+            <summary>
+              <span>更多元数据实体（按 OpenAlex ID 精确定位完整记录）</span>
+              <span class="muted small">覆盖全部 21 类快照实体</span>
+            </summary>
+            <div id="metadata-collections" class="entity-directory-grid"></div>
+          </details>
         </section>
 
-        <section id="detail" class="detail" aria-label="完整记录详情">
-          <div class="empty">
-            <span class="folio">02 / EXPLORE</span>
-            <h3>完整信息，在这里展开</h3>
-            <p>选择记录，阅读摘要、开放获取链接、年度被引趋势、作者机构，并追溯参考文献与施引文献。</p>
+        <!-- ==================== VIEW 4: 批量工作台与导出 (Workbench & Exports) ==================== -->
+        <section id="view-workbench" class="atlas-view" aria-label="科研工作台与批量导出" hidden>
+          <div class="card workbench-shell" id="workbench-panel">
+            <div class="workbench-tabbar" role="tablist" aria-label="工作台工具切换">
+              <button type="button" class="wb-tab active" data-workbench-tab="batch" id="btn-wb-batch" aria-pressed="true">
+                <span data-icon="layers"></span>
+                <span>批量标识查询</span>
+              </button>
+              <button type="button" class="wb-tab" data-workbench-tab="match" id="btn-wb-match" aria-pressed="false">
+                <span data-icon="sparkles"></span>
+                <span>参考文献书目匹配</span>
+              </button>
+              <button type="button" class="wb-tab" data-workbench-tab="library" id="btn-wb-library" aria-pressed="false">
+                <span data-icon="bookmark"></span>
+                <span>本地收藏夹与历史</span>
+              </button>
+              <button type="button" class="wb-tab" data-workbench-tab="exports" id="btn-wb-exports" aria-pressed="false">
+                <span data-icon="download"></span>
+                <span>服务端持久导出</span>
+              </button>
+              <button type="button" class="wb-tab" data-workbench-tab="monitor" id="btn-wb-monitor" aria-pressed="false">
+                <span data-icon="activity"></span>
+                <span>服务监控快照</span>
+              </button>
+              <button type="button" id="workbench-close" class="btn btn-xs btn-ghost wb-back-btn">返回文献检索</button>
+            </div>
+
+            <div class="workbench-head">
+              <h2 id="workbench-title" class="card-title">批量标识查询（DOI / Work ID / OVL / Author ID / ORCID）</h2>
+            </div>
+
+            <div id="workbench-body"></div>
+
+            <!-- Persistent Server Export Sub-Panel (active when tab == 'exports') -->
+            <details id="export-panel" class="export-panel disclosure" open hidden>
+              <summary id="export-title">服务端持久导出任务配置 <span>固定当前快照与索引版本，按稳定 ID 顺序导出</span></summary>
+              <div class="filters export-filters-grid">
+                <label>导出文件格式
+                  <select id="export-format" class="filter-select">
+                    <option value="jsonl.gz">完整 JSONL.gz</option>
+                    <option value="csv">表格 CSV</option>
+                    <option value="doi.txt">纯 DOI 清单 (doi.txt)</option>
+                    <option value="ids.txt">来源 ID 清单 (ids.txt)</option>
+                  </select>
+                </label>
+                <label>JSON 顶层字段裁剪（留空导出全部原始字段）
+                  <input id="export-select" class="filter-input" placeholder="id,doi,title,authorships,citation_counts_summary,lithub_enrichment">
+                </label>
+                <label>CSV 导出列（留空使用标准默认列）
+                  <input id="export-columns" class="filter-input" placeholder="id,doi,title,authors,abstract,is_oa,dedup_cited_by_groups">
+                </label>
+              </div>
+              <div class="detail-actions">
+                <button type="button" id="export-query" class="btn btn-primary" disabled>导出当前检索匹配文献</button>
+                <button type="button" id="export-selected" class="btn" disabled>导出已勾选文献</button>
+                <button type="button" id="refresh-exports" class="btn btn-ghost">刷新任务队列</button>
+              </div>
+              <p id="export-note" class="muted small" role="status"></p>
+              <div id="export-jobs" class="export-jobs-list" aria-live="polite"></div>
+            </details>
           </div>
         </section>
-      </div>
+
+        <!-- ==================== VIEW 5: 数据底座与增量状态 (Data Foundation) ==================== -->
+        <section id="view-foundation" class="atlas-view" aria-label="数据底座与持续增量状态" hidden>
+          <div class="hero-strip">
+            <div class="hero-tile">
+              <div class="hero-eyebrow">
+                <span>冻结快照作品底库</span>
+                <span class="badge badge-ok" id="hero-snapshot-badge">SNAPSHOT</span>
+              </div>
+              <div class="hero-value" id="works-count">—</div>
+              <div class="hero-foot">
+                <span id="hero-generation-label">等待读取版本</span>
+              </div>
+            </div>
+
+            <div class="hero-tile accent-sapphire">
+              <div class="hero-eyebrow">
+                <span>已上线全文检索规模</span>
+                <span class="badge badge-info" id="hero-engine-badge">MANTICORE</span>
+              </div>
+              <div class="hero-value" id="indexed-works-count">—</div>
+              <div class="hero-foot">
+                <span id="hero-scope-label">索引覆盖范围</span>
+              </div>
+            </div>
+
+            <div class="hero-tile accent-copper">
+              <div class="hero-eyebrow">
+                <span>持续增量 Overlay 文献</span>
+                <span class="badge badge-violet" id="hero-overlay-badge">OVERLAY</span>
+              </div>
+              <div class="hero-value" id="overlay-works-count">—</div>
+              <div class="hero-foot">
+                <span id="hero-enrichment-label">LitHub 馆藏标签 —</span>
+              </div>
+            </div>
+
+            <div class="hero-tile accent-amber">
+              <div class="hero-eyebrow">
+                <span>快照学者与多维实体</span>
+                <span class="badge badge-neutral">21 类实体</span>
+              </div>
+              <div class="hero-value" id="authors-count">—</div>
+              <div class="hero-foot">
+                <span id="hero-versions-label">版本群与去重指标</span>
+              </div>
+            </div>
+          </div>
+
+          <div id="foundation-body"></div>
+        </section>
+      </main>
     </div>
-  </main>
+  </div>
 
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
-
-  <footer>
-    <span>OpenAlex Local <span id="service-version"></span> · 本地科研快照</span>
-    <span>元数据依源保留 · 无在线补全</span>
-    <a href="/docs">API 文档 ↗</a>
-  </footer>
 </body>
 </html>

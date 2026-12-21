@@ -2,10 +2,11 @@
 
 [中文](CHANGELOG.zh-CN.md) · [Documentation](docs/INDEX.md)
 
-## Version Comparison (`v0.1.0` → `v0.9.0`)
+## Version Comparison (`v0.1.0` → `v1.0.0`)
 
 | Version | Milestone Focus | Data / Index Scope | Version Merging & Citations | Key API / Retrieval Highlights |
 | --- | --- | --- | --- | --- |
+| **v1.0.0** | Stable community wrap-up: Citation Network, `overlay_only` & 5-workspace UI | Reuses frozen `oa_full_*`, sealed `oa_mc_*`, derived tables & `oa_overlay` (zero rebuild) | Read-only bounded citation lineage subgraph (`record`/`group`, internal cross-citations) | `GET /v1/works/{work_id}/citation-network`, `overlay_only=true`, 5-workspace strict-CSP Web UI (dual theme, SVG lineage graph, configurable `ui` branding & companion portal link, readable Overlay watermarks) |
 | **v0.9.0** | Permanent compactable incremental Overlay & closed-loop ingest | Frozen `oa_full_*` + sealed `oa_mc_*` untouched; independent `oa_overlay` + `oa_overlay_works_rt` (high-bit docids `>= 2^60`) | Explicit `OVL:doi:`/`OVL:arxiv:` IDs, automatic `OVL -> W` promotion & alias redirects, base-ID suppression without duplicates | Fail-Closed `X-Ingest-Key` async `/v1/overlay/{batches,records,compact,status}`, managed `overlay-worker` + CLI, `scheme=arxiv`, opt-in `lithub_enrichment` virtual field, `?include_overlay=false`, Web UI Overlay/ESKS/fulltext badges |
 | **v0.8.2** | Scholarly Web UI & Research Workbench upgrade | Reuses v0.8.0/v0.8.1 metadata, Manticore & derived tables (zero rebuild) | Citation copy bar, pure-SVG `counts_by_year` sparkline, on-demand `/citation-counts`, Author Workspace Top-10 folding | Native ES Modules (`app.js`/`ui_format.js`/`ui_state.js`/`ui_tools.js`), active filter chips, rich entity autocomplete, inline abstract preview, Batch Lookup / Reference Matcher / Basket & History / `/metrics` Workbench drawer |
 | **v0.8.1** | Ops hardening, Agent concurrency & v0.8 polish | Reuses v0.8.0 metadata, Manticore & derived tables (zero rebuild) | Export virtual enrichment, Web UI folding/`scope=group`/diagnostics | `cached_config` + manifest/LRU hot cache, configurable `manticore_broad_threads`, `per_worker_concurrency`, `GET /metrics`, safe `disk-emergency`, stateless auto-restart, `oa index`/`oa config audit`/`oa state prune` |
@@ -18,6 +19,13 @@
 | **v0.1.0–v0.2.0rc1** | Local OpenAlex snapshot baseline & community split | ClickHouse metadata + reference edges + optional Manticore | None | Core `/v1/*` and official-style routes, MIT community layout, Linux x86_64/ARM64 native engines |
 
 ---
+
+## v1.0.0 (2026-12-21)
+
+- **Stable community wrap-up milestone** (zero rebuild, zero ClickHouse/Manticore restart):
+  - **Bounded read-only Citation Network (`GET /v1/works/{work_id}/citation-network`)**: returns focal work, ranked outgoing references, ranked incoming citations, and internal neighbor cross-citation edges (`scope=record|group`, `sort=impact|recent`, `include_overlay`, `include_lithub`).
+  - **Overlay-only delta queries (`overlay_only=true`)**: query `oa_overlay_works_rt` exclusively or browse recent active additions directly from `oa_overlay.overlay_works` on `/v1/works` and `/works`.
+  - **Five-workspace strict-CSP Web UI & configurable branding**: Literature Search (`/?query=...` deep links, 3-mode data scope), pure-SVG interactive Citation Network (`ui_network.js`, `ui_charts.js`, `ui_icons.js`), Entities & Scholars, Batch Workbench & Exports, and Data Foundation & Overlay Watermarks (human-readable per-source watermark rendering). Neutral `OpenAlex Local` defaults with sanitized workspace branding (`ui.brand_emblem`, `ui.brand_title`, `ui.brand_subtitle`, `ui.public_lithub_url`, `ui.public_lithub_label`).
 
 ## v0.9.0 (2026-12-16)
 

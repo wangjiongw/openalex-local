@@ -43,5 +43,12 @@
   "workers": 4,
   "min_free_gib": 1,
   "execution_profile": "community",
-  "auth_required": true
+  "auth_required": true,
+  "ui": {
+    "brand_emblem": "OA",
+    "brand_title": "OpenAlex Local",
+    "brand_subtitle": "本地文献检索与引文工作台",
+    "public_lithub_url": "",
+    "public_lithub_label": "关联文献馆藏"
+  }
 }

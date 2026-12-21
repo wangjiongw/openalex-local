@@ -1,5 +1,9 @@
 # Current project status
 
+## v1.0.0 Web Workspace & Citation Network
+
+The packaged Web UI is organized into five workspaces (strict CSP `'self'`, zero external dependencies, dual light/dark themes, and workspace-configurable branding via `ui.brand_*` / optional companion-portal cross-links via `ui.public_lithub_url` and `ui.public_lithub_label`): Literature Search (master-detail reading layout, auto-executed incoming `/?query=...` deep links, 3-mode data scope `merged` / `include_overlay=false` / `overlay_only=true`, and optional sidecar enrichment badges), Interactive Citation Network (`GET /v1/works/{work_id}/citation-network` bounded read-only subgraph with internal cross-citation edges and pure-SVG temporal lineage view), Entities & Scholars, Batch Workbench & Exports, and Data Foundation & Overlay Watermarks.
+
 ## v0.9.0 permanent incremental Overlay
 
 v0.9.0 adds an optional, permanent compactable incremental Overlay (`oa_overlay`
@@ -31,9 +35,10 @@ and `/metrics` monitor). See [CHANGELOG](../CHANGELOG.md) and the
 
 [中文](STATUS.zh-CN.md) · [Documentation](INDEX.md)
 
-**Stable baseline: v0.9.0.** Existing metadata, Manticore indexes, and relationship
+**Stable baseline: v1.0.0.** Existing metadata, Manticore indexes, Overlay tables, and relationship
 releases are reused without rebuild; software deployment and data publication remain
-separate. Earlier milestone sections below describe delivery history.
+separate. Following `v1.0.0`, the community mainline enters maintenance mode (bug fixes
+and compatibility preservation). Earlier milestone sections below describe delivery history.
 
 ## v0.6.0 baseline history
 

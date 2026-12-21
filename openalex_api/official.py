@@ -184,6 +184,7 @@ def entity_id(entity, value):
 PARAMS.add("search_scope")
 PARAMS.add("fold_versions")
 PARAMS.add("include_overlay")
+PARAMS.add("overlay_only")
 PARAMS.add("include_lithub")
 
 
@@ -519,7 +520,14 @@ def execute(b, meta, entity, params):
         raise ValueError("select cannot be combined with group_by")
     from .api import selected
     include_overlay = _parse_bool_param(params, "include_overlay", True)
+    overlay_only = _parse_bool_param(params, "overlay_only", False)
     include_lithub = _parse_bool_param(params, "include_lithub", False)
+    if overlay_only and entity != "works":
+        raise ValueError("overlay_only applies only to works")
+    if overlay_only and not include_overlay:
+        raise ValueError("overlay_only cannot be combined with include_overlay=false")
+    if overlay_only and params.get("search_scope") == "metadata":
+        raise ValueError("overlay_only cannot be combined with search_scope=metadata")
     if include_lithub and entity != "works":
         raise ValueError("include_lithub applies only to works")
     raw_select = params.get("select")
@@ -540,8 +548,42 @@ def execute(b, meta, entity, params):
     from .official_text import can_route
     cursor_is_sql = bool(cursor and cursor != "*" and decode_cursor(cursor, config()["cursor_secret"]).get("kind") == "official")
     manifest = meta.get("_search_build") or {}
+    if entity == "works" and overlay_only and not filters and not group and sample is None and not cursor and not any(k in SCOPES for k in params):
+        from . import overlay_store
+        from .api import enrich_works, requested_virtual_fields
+
+        total, items = overlay_store.list_recent_overlay_works(
+            b, per_page=per_page, page=page, sort=params.get("sort")
+        )
+        page_ids = [wid for wid, _ in items]
+        by_key = {wid: rec for wid, rec in items}
+        if by_key and (requested_virtual_fields(effective_select) or include_lithub):
+            by_key = enrich_works(b, by_key, effective_select, include_lithub=include_lithub)
+        records = [selected(by_key[wid], effective_select) for wid in page_ids if wid in by_key]
+        ovl_st = overlay_store.overlay_state()
+        return {
+            "meta": {
+                "count": total,
+                "db_response_time_ms": round((time.monotonic() - started) * 1000),
+                "page": page,
+                "per_page": per_page,
+                "groups_count": None,
+                "generation": meta["generation"],
+                "search_scope": "overlay",
+                "query_backend": "overlay",
+                "overlay": {
+                    "included": True,
+                    "overlay_only": True,
+                    "generation": ovl_st.get("overlay_generation"),
+                    "works_count": int(ovl_st.get("works_count") or 0),
+                    "overlay_hit_ids": page_ids,
+                },
+            },
+            "results": records,
+            "group_by": [],
+        }
     if entity == "works":
-        use_search = works_query_mode(meta, params, filters, cursor_is_sql) == "manticore"
+        use_search = True if overlay_only else (works_query_mode(meta, params, filters, cursor_is_sql) == "manticore")
     else:
         full_entity = not manifest.get("incremental") or manifest.get("entities", {}).get(entity, {}).get("count") == read_generation(meta["generation"])["expected"][entity]["records"]
         indexed = bool(manifest) and full_entity and not cursor_is_sql and can_route(entity, params, filters)
@@ -558,7 +600,7 @@ def execute(b, meta, entity, params):
             raise ValueError("fold_versions applies only to works")
         req_sort = params.get("sort")
         is_group_sort = req_sort in author_works_index.GROUP_SORTS
-        if entity == "works" and (fold_versions or is_group_sort) and not any(k in SCOPES for k in params) and not any(k in FILTER_SEARCH for k, _ in filters):
+        if entity == "works" and not overlay_only and (fold_versions or is_group_sort) and not any(k in SCOPES for k in params) and not any(k in FILTER_SEARCH for k, _ in filters):
             g_cur = meta["generation"]
             if author_works_index.is_ready(b, g_cur) and author_works_index.can_fast_execute(filters, req_sort, group, sample, cursor):
                 total, page_ids, collapsed = author_works_index.fast_page(b, g_cur, filters, req_sort, page, per_page, fold_versions=fold_versions)
@@ -596,7 +638,7 @@ def execute(b, meta, entity, params):
         want_virtual = entity == "works" and (bool(requested_virtual_fields(effective_select)) or include_lithub)
         inner_select = None if (fold_versions or want_virtual or is_group_sort) else effective_select
         fetch_per_page = min(100, max(per_page * 3, 100)) if (is_group_sort and page == 1 and not cursor) else per_page
-        result = search_listing(entity, body, inner_select, page, fetch_per_page, cursor, scores=True, search_scope=params.get("search_scope", "available"), include_overlay=include_overlay)
+        result = search_listing(entity, body, inner_select, page, fetch_per_page, cursor, scores=True, search_scope=params.get("search_scope", "available"), include_overlay=include_overlay, overlay_only=overlay_only)
         if fold_versions or want_virtual or is_group_sort:
             records = result["results"]
             if fold_versions:

@@ -28,6 +28,8 @@ with sync_playwright() as p:
     page.locator("#connect-form").evaluate("form => form.requestSubmit()")
     page.locator("#workspace").wait_for(state="visible")
     page.wait_for_load_state("networkidle")
+    if not page.locator("#advanced-filters").evaluate("el => el.open"):
+        page.locator("#advanced-filters > summary").click()
     for selector in ("#topic-filter", "#source-filter", "#earth-group", "#type-filter", "#primary-topic"):
         assert page.locator(selector).is_visible()
     page.locator("#query").fill(args.doi)

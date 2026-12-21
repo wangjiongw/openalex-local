@@ -2,7 +2,7 @@
 
 [English](API-REFERENCE.md) · [文档导航](INDEX.zh-CN.md)
 
-适用版本：v0.9.0。接口核对日期：2026-12-16。公共接口契约与本地部署证据分开维护。
+适用版本：v1.0.0。接口核对日期：2026-12-21。公共接口契约与本地部署证据分开维护。
 
 ## 目录
 
@@ -25,7 +25,7 @@
 
 ## 1. 接入与接口选择
 
-本手册说明 **v0.9.0** HTTP 接口。各部署独立发布元数据、索引及可选来源（含可选[永久增量 Overlay](OVERLAY.zh-CN.md)），使用前通过 `/readyz` 和 `/capabilities` 确认可用性。本文应用示例优先使用 `/v1`；`/{entity}` 提供官方风格接口的已实现子集，并非完整复刻官方 API。
+本手册说明 **v1.0.0** HTTP 接口。各部署独立发布元数据、索引及可选来源（含可选[永久增量 Overlay](OVERLAY.zh-CN.md)），使用前通过 `/readyz` 和 `/capabilities` 确认可用性。本文应用示例优先使用 `/v1`；`/{entity}` 提供官方风格接口的已实现子集，并非完整复刻官方 API。
 
 将 `BASE_URL` 设为服务地址，末尾不加 `/`。`127.0.0.1` 指向调用者自身的网络空间；其他 Pod 必须使用**服务所在 Pod 可达的 IP 或 DNS 名称**。所有应用请求走 API 的 HTTP 端口，无需直接访问 ClickHouse 或 Manticore。
 
@@ -85,7 +85,7 @@ curl -fsSG "$BASE_URL/v1/works" \
 | Method | Route | Parameters / body |
 | --- | --- | --- |
 | GET | `/healthz`, `/readyz`, `/status`, `/capabilities`, `/metrics` | `/metrics` 可选 `format=prometheus\|json` |
-| GET | `/v1/{entity}` | search/filter/paging/folding + works 可选 `include_overlay=true`、`include_lithub=false`（第 4 节） |
+| GET | `/v1/{entity}` | search/filter/paging/folding + works 可选 `include_overlay=true`、`overlay_only=false`、`include_lithub=false`（第 4 节） |
 | GET | `/v1/{entity}/{identifier}` | `select`，works 可选 `include_overlay`、`include_lithub` |
 | GET | `/v1/works/lookup` | `identifier`, `scheme=doi\|pmid\|pmcid\|openalex\|arxiv`, `select`, `include_overlay`, `include_lithub` |
 | GET | `/v1/{entity}/lookup` | `identifier`, `scheme=openalex`, `select` |
@@ -101,6 +101,7 @@ curl -fsSG "$BASE_URL/v1/works" \
 | GET | `/v1/works/{work_id}/citations` | `per_page`, `cursor`, `select`, `scope=record\|group` |
 | GET | `/v1/works/{work_id}/related-works` | `select` |
 | GET | `/v1/works/{work_id}/citation-counts` | `scope=record\|group` |
+| GET | `/v1/works/{work_id}/citation-network` | `scope=record\|group`, `max_references`, `max_citations`, `sort=impact\|recent`, `include_overlay`, `include_lithub` |
 | POST | `/v1/references/match` | `{"references":[...]}`; query `search_scope` |
 | GET | `/v1/works/{work_id}/version-group` | — |
 | GET | `/v1/works/{work_id}/version-candidates` | `relationship_release`, `cursor`, `per_page` |
@@ -247,6 +248,7 @@ curl -fsS -X POST "$BASE_URL/v1/works/batch?select=id,doi,title" \
 | `citations` | 已导入文献中引用本文的记录，入边 |
 | `related-works` | 来源的 `related_works`，不是现场计算相似度 |
 | `citation-counts` | 来源计数与本地边计数，用于诊断 |
+| `citation-network` | 有界局部引文脉络子图（`nodes` + 含邻居内部互引边 `cross_citation` 的 `edges`） |
 
 参考／被引文献支持 `per_page=25`（1–100）、`cursor`、`select`。路径使用 `W` 加数字的规范 ID。每条结果为 `{id, resolved, work}`：可解析目标含完整／所选元数据，未解析目标 `work=null` 且保留 ID。持续读取至 `meta.next_cursor` 为 null。`related-works` 只接受 `select`，返回快照列表，`meta.method=snapshot_related_works`。
 

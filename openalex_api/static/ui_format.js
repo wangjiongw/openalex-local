@@ -1,5 +1,5 @@
 /**
- * Pure formatting, citation generation, location extraction, and SVG helpers.
+ * Pure formatting, citation generation, location extraction, LitHub cross-linking, and SVG helpers.
  * Zero innerHTML or inline styles to remain strictly compatible with CSP.
  */
 
@@ -12,7 +12,7 @@ export function node(tag, text, cls) {
   return el;
 }
 
-export function button(text, action, cls = "secondary") {
+export function button(text, action, cls = "btn") {
   const el = node("button", text, cls);
   el.type = "button";
   if (action) el.addEventListener("click", action);
@@ -40,6 +40,40 @@ export function shortId(id) {
 export function cleanDoi(raw) {
   if (!raw) return "";
   return String(raw).trim().replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, "").replace(/^doi:\s*/i, "");
+}
+
+export function formatEndpointHost(rawUrl) {
+  if (!rawUrl) return "";
+  try {
+    const u = new URL(rawUrl);
+    return u.host + (u.pathname && u.pathname !== "/" ? u.pathname : "");
+  } catch {
+    return "";
+  }
+}
+
+export function buildLithubLinks(publicLithubUrl, rec) {
+  if (!publicLithubUrl || !rec || typeof rec !== "object") {
+    return { readerUrl: "", paperUrl: "", elhId: "" };
+  }
+  let base = "";
+  try {
+    const u = new URL(publicLithubUrl);
+    if (!["http:", "https:"].includes(u.protocol)) return { readerUrl: "", paperUrl: "", elhId: "" };
+    base = u.href.replace(/\/+$/, "");
+  } catch {
+    return { readerUrl: "", paperUrl: "", elhId: "" };
+  }
+  const enr = rec.lithub_enrichment && typeof rec.lithub_enrichment === "object" ? rec.lithub_enrichment : null;
+  const elhId = enr?.elh_id ? String(enr.elh_id).trim() : "";
+  const docId = enr?.doc_id ? String(enr.doc_id).trim() : "";
+  const doi = cleanDoi(rec.doi);
+  const sid = shortId(rec.id);
+  const targetToken = elhId || docId || doi || sid;
+  if (!targetToken) return { readerUrl: "", paperUrl: "", elhId };
+  const readerUrl = enr?.fulltext_available ? `${base}/#reader=${encodeURIComponent(elhId || doi || sid)}` : "";
+  const paperUrl = enr || sid.startsWith("OVL:") ? `${base}/#paper=${encodeURIComponent(targetToken)}` : "";
+  return { readerUrl, paperUrl, elhId };
 }
 
 export function reconstructAbstract(inverted) {
@@ -261,8 +295,8 @@ export function renderYearSparkline(countsByYear) {
     .slice(-12);
   if (!rows.length) return null;
   const max = Math.max(1, ...rows.map(r => r.cited_by_count));
-  const width = 260;
-  const height = 56;
+  const width = 250;
+  const height = 54;
   const padX = 4;
   const barGap = 4;
   const barW = Math.max(8, Math.floor((width - padX * 2 - barGap * (rows.length - 1)) / rows.length));
@@ -299,7 +333,7 @@ export function formatOverlayFreshness(overlay) {
   if (!overlay?.ready) return "";
   const parts = [];
   if (overlay.works_count > 0) parts.push(`增量 +${fmt(overlay.works_count)} 篇`);
-  if (overlay.enrichment_count > 0) parts.push(`语料标签 ${fmt(overlay.enrichment_count)} 篇`);
+  if (overlay.enrichment_count > 0) parts.push(`馆藏标签 ${fmt(overlay.enrichment_count)} 篇`);
   const updated = overlay.updated_at ? String(overlay.updated_at).slice(0, 10) : "";
   if (updated) parts.push(`更新 ${updated}`);
   return parts.length ? `Overlay：${parts.join(" · ")}` : "Overlay 已就绪";
@@ -310,10 +344,17 @@ export function extractLithubBadges(rec, overlayHitIds = null) {
   const badges = [];
   const sid = shortId(rec.id);
   const enr = rec.lithub_enrichment && typeof rec.lithub_enrichment === "object" ? rec.lithub_enrichment : null;
+  if (enr?.elh_id) {
+    badges.push({
+      text: String(enr.elh_id),
+      cls: "elh-chip",
+      title: "LitHub 正式馆藏编号（全文语料已入库）",
+    });
+  }
   const isOvl = sid.startsWith("OVL:") || !!enr?.in_overlay || (overlayHitIds instanceof Set && overlayHitIds.has(sid));
   if (isOvl) {
     const src = enr?.overlay_source ? ` · ${enr.overlay_source}` : "";
-    badges.push({ text: `Overlay${src}`, cls: "tag overlay", title: "来自永久增量 Overlay（2026-09 冻结底库之后新增或更新）" });
+    badges.push({ text: `Overlay${src}`, cls: "tag overlay", title: "来自持续增量 Overlay（冻结快照之后新增或更新）" });
   }
   if (enr) {
     if (enr.fulltext_available) {
@@ -321,6 +362,13 @@ export function extractLithubBadges(rec, overlayHitIds = null) {
         .filter(Boolean)
         .join(" · ");
       badges.push({ text: "全文就绪", cls: "tag fulltext", title: tip || "LitHub 已采集并校验全文语料" });
+    }
+    if (enr.figure_count > 0) {
+      badges.push({
+        text: `图表 ${fmt(enr.figure_count)}`,
+        cls: "tag dedup",
+        title: enr.figures_bundled ? "LitHub 已归档图表资产" : "文献包含提取图表元数据",
+      });
     }
     if (enr.has_alphaxiv_overview) {
       badges.push({ text: "alphaXiv 概览", cls: "tag dedup", title: "含 alphaXiv 结构化全文概览" });

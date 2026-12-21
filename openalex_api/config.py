@@ -70,6 +70,11 @@ DEFAULT = dict(
     overlay_allowed_handoff_roots=[],
     overlay_database="oa_overlay",
     overlay_manticore_table="oa_overlay_works_rt",
+    ui_brand_emblem="OA",
+    ui_brand_title="OpenAlex Local",
+    ui_brand_subtitle="本地文献检索与引文工作台",
+    ui_public_lithub_url="",
+    ui_public_lithub_label="关联文献馆藏",
 )
 
 DEPRECATED_MANTICORE_KEYS = (
@@ -188,6 +193,46 @@ def cached_config(ttl=None):
     return value
 
 
+def _sanitize_public_url(raw_url):
+    if not raw_url or not isinstance(raw_url, str):
+        return ""
+    s = raw_url.strip().rstrip("/")
+    if not s:
+        return ""
+    from urllib.parse import urlsplit, urlunsplit
+
+    parts = urlsplit(s)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        return ""
+    host = parts.hostname
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    netloc = f"{host}:{parts.port}" if parts.port else host
+    clean_path = parts.path.rstrip("/")
+    return urlunsplit((parts.scheme, netloc, clean_path, "", ""))
+
+
+def ui_config(cfg=None):
+    """Return sanitized public UI branding and optional sibling LitHub portal URL."""
+    c = cached_config() if cfg is None else cfg
+    nested = c.get("ui") if isinstance(c.get("ui"), dict) else {}
+
+    def _pick_str(nested_key, flat_key, default_val, max_len=80):
+        val = nested.get(nested_key) if nested_key in nested else c.get(flat_key, default_val)
+        if not isinstance(val, str) or not val.strip():
+            return default_val
+        return val.strip()[:max_len]
+
+    raw_url = nested.get("public_lithub_url") if "public_lithub_url" in nested else c.get("ui_public_lithub_url", "")
+    return {
+        "brand_emblem": _pick_str("brand_emblem", "ui_brand_emblem", "OA", max_len=8),
+        "brand_title": _pick_str("brand_title", "ui_brand_title", "OpenAlex Local", max_len=48),
+        "brand_subtitle": _pick_str("brand_subtitle", "ui_brand_subtitle", "本地文献检索与引文工作台", max_len=64),
+        "public_lithub_url": _sanitize_public_url(raw_url),
+        "public_lithub_label": _pick_str("public_lithub_label", "ui_public_lithub_label", "关联文献馆藏", max_len=48),
+    }
+
+
 def audit_config(value=None, raw=None):
     """Validate configuration values and surface deprecated or risky settings."""
     errors = []
@@ -281,6 +326,20 @@ def audit_config(value=None, raw=None):
             errors.append("overlay.allowed_handoff_roots must be a list of strings")
         if ovl_enabled is True and not [k for k in (ovl_keys or []) if isinstance(k, str) and k.strip()]:
             warnings.append("overlay.enabled=true with empty ingest_api_keys stays fail-closed (HTTP 503)")
+
+    ui_nested = value.get("ui")
+    if ui_nested is not None and not isinstance(ui_nested, dict):
+        errors.append("ui must be a JSON object when provided")
+    else:
+        ui_nested = ui_nested or {}
+        raw_lh = ui_nested.get("public_lithub_url", value.get("ui_public_lithub_url", ""))
+        if not isinstance(raw_lh, str):
+            errors.append("ui.public_lithub_url must be a string")
+        elif raw_lh.strip() and not _sanitize_public_url(raw_lh):
+            errors.append("ui.public_lithub_url must be a valid http:// or https:// URL")
+        raw_lh_label = ui_nested.get("public_lithub_label", value.get("ui_public_lithub_label", ""))
+        if not isinstance(raw_lh_label, str):
+            errors.append("ui.public_lithub_label must be a string")
 
     if "cpu_affinity" in value and value["cpu_affinity"] is not None:
         aff = value["cpu_affinity"]

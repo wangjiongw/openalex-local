@@ -91,6 +91,10 @@ Records files may be `.jsonl.zst`, `.jsonl.gz`, or `.jsonl`.
 - **Pure frozen baseline opt-out:** Pass `?include_overlay=false` on work
   search/detail/lookup routes (or `?search_scope=metadata` on `/works`) to query
   only the frozen snapshot baseline.
+- **Overlay-only delta query & stream:** Pass `?overlay_only=true` on `/v1/works`
+  or `/works` to query only `oa_overlay_works_rt` (when text/filter predicates are
+  given) or browse recent active additions directly from `oa_overlay.overlay_works`.
+  `overlay_only=true` cannot be combined with `include_overlay=false`.
 - **Pure default OpenAlex JSON:** `lithub_enrichment` is a virtual field in
   `VIRTUAL_WORK_FIELDS`. Default work JSON responses remain unchanged; opt in
   with `?select=id,title,lithub_enrichment` or `?include_lithub=true`.

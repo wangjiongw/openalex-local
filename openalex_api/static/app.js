@@ -1,8 +1,9 @@
 /**
- * OpenAlex Local Web UI main module (v0.9.0).
- * Pure vanilla ES Module; zero external dependencies, zero innerHTML, strict CSP compliant.
+ * OpenAlex Local Web Workspace Main Controller (app.js).
+ * Pure vanilla ES Module; zero external dependencies, zero innerHTML, zero inline styles (strict CSP).
  */
 import {
+  buildLithubLinks,
   button,
   cleanDoi,
   copyText,
@@ -11,6 +12,7 @@ import {
   fmt,
   formatApa,
   formatBibtex,
+  formatEndpointHost,
   formatOverlayFreshness,
   formatRis,
   highlightFragment,
@@ -19,16 +21,21 @@ import {
   renderYearSparkline,
   safeLink,
   shortId,
-} from "./ui_format.js";
+} from "./ui_format.js?v=1.0.0";
+import { hydrateIcons, icon } from "./ui_icons.js?v=1.0.0";
+import { initCitationNetwork } from "./ui_network.js?v=1.0.0";
 import {
+  getTheme,
   isInBasket,
   popBreadcrumb,
   previousBreadcrumb,
   pushBreadcrumb,
   recordSearchHistory,
+  setTheme,
   toggleBasketItem,
-} from "./ui_state.js";
-import { initWorkbench } from "./ui_tools.js";
+  toggleTheme,
+} from "./ui_state.js?v=1.0.0";
+import { initWorkbench, renderFoundationView } from "./ui_tools.js?v=1.0.0";
 
 const $ = id => document.getElementById(id);
 
@@ -54,6 +61,14 @@ const labels = {
   "source-types": "来源类型",
   "work-types": "作品类型",
   sdgs: "可持续发展目标",
+};
+
+const VIEW_META = {
+  search: { title: "文献检索与探索", pill: "快照 + 持续增量" },
+  network: { title: "引文网络与学术脉络", pill: "时间轴引文图谱" },
+  entities: { title: "学者与多维实体名录", pill: "21 类实体与学科树" },
+  workbench: { title: "科研工作台与批量导出", pill: "批量查询 · 匹配 · 导出" },
+  foundation: { title: "数据底座与持续增量状态", pill: "快照基座 · Overlay 水位" },
 };
 
 const filterChipLabels = {
@@ -85,6 +100,10 @@ const filterChipLabels = {
 let key = sessionStorage.getItem("openalex-key") || "";
 let status = null;
 let capabilities = null;
+let activeView = "search";
+let dataMode = "merged"; // "merged" | "baseline" | "overlay_only" | "arxiv"
+let publicLithubUrl = "";
+let publicLithubLabel = "关联文献馆藏";
 let nextResults = null;
 let record = null;
 let recordText = "";
@@ -102,6 +121,8 @@ let lastOverlayHitIds = new Set();
 let searchRevision = 0;
 let taxonomyRevision = 0;
 let toastTimer = null;
+let cachedDomains = [];
+let cachedFields = [];
 
 const selectedWorks = new Set();
 const loadedWorks = new Set();
@@ -147,8 +168,24 @@ const stateFields = [
   "fold-versions",
 ];
 
+// Initialize static icons & saved theme immediately
+hydrateIcons(document);
+applyThemeUI(setTheme(getTheme()));
+
+function applyThemeUI(theme) {
+  const iconSlot = $("theme-icon-slot");
+  const lblSlot = $("theme-label-slot");
+  if (iconSlot) iconSlot.replaceChildren(icon(theme === "dark" ? "sun" : "moon"));
+  if (lblSlot) lblSlot.textContent = theme === "dark" ? "浅色" : "暗色";
+}
+
+$("btn-theme-toggle")?.addEventListener("click", () => {
+  applyThemeUI(toggleTheme());
+});
+
 function message(text = "") {
-  $("message").textContent = text;
+  const el = $("message");
+  if (el) el.textContent = text;
 }
 
 function toast(text) {
@@ -160,6 +197,91 @@ function toast(text) {
   toastTimer = setTimeout(() => {
     el.hidden = true;
   }, 2400);
+}
+
+function compactCount(n) {
+  const v = Number(n);
+  if (!Number.isFinite(v) || v <= 0) return "0";
+  if (v >= 1e8) return `${(v / 1e8).toFixed(2)}亿`;
+  if (v >= 1e4) return `${(v / 1e4).toFixed(1)}万`;
+  return fmt(v);
+}
+
+function switchView(view, updateHash = true) {
+  const target = VIEW_META[view] ? view : "search";
+  activeView = target;
+  for (const v of Object.keys(VIEW_META)) {
+    const sec = $(`view-${v}`);
+    if (sec) sec.hidden = v !== target;
+  }
+  document.querySelectorAll(".nav-item[data-view]").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.view === target);
+  });
+  const meta = VIEW_META[target];
+  if ($("topbar-view-title")) $("topbar-view-title").textContent = meta.title;
+  if ($("topbar-stage-pill")) $("topbar-stage-pill").textContent = meta.pill;
+
+  if (target === "network") {
+    citationNetwork.refreshControls();
+    if (!citationNetwork.currentWorkId() && record && (recordEntity === "works" || recordEntity === "arxiv")) {
+      const candidateId = shortId(record.id);
+      if (candidateId && !candidateId.startsWith("arxiv:")) {
+        citationNetwork.loadWork(candidateId, true);
+      }
+    }
+  } else if (target === "foundation") {
+    renderFoundationView(
+      {
+        request,
+        status: () => status,
+        capabilities: () => capabilities,
+        hasDirectory,
+        publicLithubUrl: () => publicLithubUrl,
+        publicLithubLabel: () => publicLithubLabel,
+        jumpToEntitySearch: ent => {
+          switchView("search");
+          chooseEntity(ent);
+          invalidateQuery();
+          $("query")?.focus();
+        },
+      },
+      labels
+    );
+  }
+
+  if (updateHash) {
+    if (target === "search") {
+      if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+    } else if (target === "network" && citationNetwork.currentWorkId()) {
+      history.replaceState(null, "", `${location.pathname}${location.search}#view=network&id=${encodeURIComponent(citationNetwork.currentWorkId())}`);
+    } else {
+      history.replaceState(null, "", `${location.pathname}${location.search}#view=${target}`);
+    }
+  }
+}
+
+function openCitationNetwork(workId) {
+  const clean = shortId(workId);
+  if (!clean) return;
+  switchView("network", false);
+  citationNetwork.loadWork(clean, true);
+  history.replaceState(null, "", `${location.pathname}${location.search}#view=network&id=${encodeURIComponent(clean)}`);
+}
+
+function setDataMode(mode, syncForm = true) {
+  const valid = ["merged", "baseline", "overlay_only", "arxiv"].includes(mode) ? mode : "merged";
+  dataMode = valid;
+  document.querySelectorAll("[data-data-mode]").forEach(b => {
+    b.classList.toggle("active", b.dataset.dataMode === valid);
+  });
+  if (syncForm && $("data-source")) {
+    $("data-source").value = valid === "arxiv" ? "arxiv" : "openalex";
+  }
+  if (valid === "overlay_only" && $("entity") && $("entity").value !== "works") {
+    $("entity").value = "works";
+  }
+  updateSource();
+  updateFilterSummary();
 }
 
 function updateSelection() {
@@ -198,8 +320,23 @@ function renderActiveChips() {
   const wrap = $("active-chips");
   if (!wrap) return;
   wrap.replaceChildren();
+  if (dataMode === "baseline" || dataMode === "overlay_only") {
+    const modeChip = node("span", undefined, "filter-chip");
+    modeChip.append(
+      node("span", dataMode === "baseline" ? "口径：仅冻结快照底库" : "口径：仅最新 Overlay 增量")
+    );
+    const rmMode = button("×", () => {
+      setDataMode("merged");
+      invalidateQuery();
+      saveQuery();
+    }, "chip-remove");
+    rmMode.setAttribute("aria-label", "恢复默认融合检索口径");
+    modeChip.append(rmMode);
+    wrap.append(modeChip);
+  }
   const candidates = [
     ...$("search-form").querySelectorAll(".filters input,.filters select"),
+    $("oa-only"),
     $("fold-versions"),
     $("arxiv-category"),
     $("arxiv-author"),
@@ -223,11 +360,18 @@ function renderActiveChips() {
 }
 
 function updateFilterSummary() {
-  const controls = [...$("search-form").querySelectorAll(".filters input,.filters select")];
-  const count = controls.filter(isControlActive).length;
-  const advanced = controls.filter(el => el.closest("#advanced-filters") && isControlActive(el)).length;
+  const controls = [
+    ...$("search-form").querySelectorAll(".filters input,.filters select"),
+    $("oa-only"),
+    $("fold-versions"),
+  ];
+  const count = controls.filter(isControlActive).length + (dataMode === "baseline" || dataMode === "overlay_only" ? 1 : 0);
+  const advanced = [
+    ...$("advanced-filters").querySelectorAll("input,select"),
+    $("oa-only"),
+  ].filter(isControlActive).length;
   $("filter-summary").textContent = count ? `已启用 ${count} 项筛选或检索设置` : "使用默认检索设置";
-  $("advanced-summary").textContent = advanced ? `已启用 ${advanced} 项条件` : "作者、机构、主题、期刊与开放获取";
+  $("advanced-summary").textContent = advanced ? `已启用 ${advanced} 项条件` : "作者、机构、主题、期刊与学科分类";
   renderActiveChips();
 }
 
@@ -256,13 +400,23 @@ async function request(path, params, payload) {
     throw new Error("服务返回了无法读取的响应，请稍后重试。");
   }
   if (!res.ok && res.status !== 409) {
-    if (res.status === 401) throw new Error("API 密钥无效，请断开连接后重新输入。");
-    if (res.status === 404) throw new Error("当前快照中没有找到这条记录。");
+    if (res.status === 401) {
+      const authErr = new Error("需要有效的访问密钥，请输入后继续。");
+      authErr.status = 401;
+      throw authErr;
+    }
+    if (res.status === 404) throw new Error("当前文献库中没有找到这条记录。");
     if (res.status === 429) throw new Error("请求较频繁，请稍候再试。");
     if (data.detail?.code === "search_not_ready") {
-      throw new Error("文本检索尚未就绪。当前可以通过 DOI 或 OpenAlex ID 查看完整记录。");
+      throw new Error("文本检索尚未就绪。当前可以通过 DOI 或文献 ID 查看完整记录。");
     }
-    throw new Error(typeof data.detail === "string" ? data.detail : "查询暂时不可用，请检查服务状态或稍后重试。");
+    const errMsg =
+      typeof data.detail === "string"
+        ? data.detail
+        : typeof data.message === "string"
+        ? data.message
+        : "查询暂时不可用，请检查服务状态或稍后重试。";
+    throw new Error(errMsg);
   }
   return { data, text, ambiguous: res.status === 409 };
 }
@@ -275,8 +429,8 @@ function identifier(value, entity) {
   if (/^OVL:(?:doi|arxiv):/i.test(v)) {
     return { entity: "works", scheme: "openalex", value: v };
   }
-  if (/^arxiv:\s*(?:\d{4}\.\d{4,5}|[a-z][a-z.\-]+\/\d{7})(?:v\d+)?$/i.test(v)) {
-    return { entity: "works", scheme: "arxiv", value: v };
+  if (/^(?:arxiv:\s*|https?:\/\/arxiv\.org\/abs\/)(?:\d{4}\.\d{4,5}|[a-z][a-z.\-]+\/\d{7})(?:v\d+)?$/i.test(v)) {
+    return { entity: "works", scheme: "arxiv", value: v.replace(/^https?:\/\/arxiv\.org\/abs\//i, "arxiv:") };
   }
   const prefix = {
     W: "works",
@@ -307,31 +461,38 @@ function identifier(value, entity) {
 
 function chooseEntity(entity) {
   $("entity").value = entity;
+  if (entity !== "works" && dataMode === "overlay_only") {
+    dataMode = "merged";
+    document.querySelectorAll("[data-data-mode]").forEach(b => {
+      b.classList.toggle("active", b.dataset.dataMode === "merged");
+    });
+  }
   if (status?.search_coverage?.entities?.[entity]?.ready === false) $("other-collections").open = true;
-  $("search-scope").disabled = entity !== "works";
+  $("search-scope").disabled = entity !== "works" || dataMode === "overlay_only";
   const works = entity === "works";
   const authors = entity === "authors";
   const foldingReady = !!status?.version_groups?.search_folding;
   const entityReady = status?.search_coverage?.entities?.[entity]?.ready;
+
+  let tipText = "";
   if (hasDirectory(entity)) {
-    $("search-note").textContent =
-      "浏览已导入的小型实体目录；名称按字面子串匹配，不依赖文本索引。关联文献仍受已发布检索范围约束。";
+    tipText = "浏览已导入的小型实体目录；名称按字面子串匹配，不依赖文本索引。";
   } else if (entityReady === false) {
-    $("search-note").textContent =
-      `${labels[entity]}尚未建立独立名称索引；仍可通过 OpenAlex ID 或适用的标识符查看完整记录。`;
+    tipText = `${labels[entity]}尚未建立独立名称索引；仍可通过 OpenAlex ID 查看完整记录。`;
   } else if (status?.search_ready) {
-    $("search-note").textContent = works
-      ? "搜索当前已上线的文献范围；可固定选择广义地球科学，或选择全部已导入元数据配合精确/作者筛选。DOI 和 ID 定位覆盖全库。"
+    tipText = works
+      ? "搜索当前已上线文献范围；可切换快照融合、仅底库或仅最新 Overlay 增量。DOI 和 ID 定位覆盖全库。"
       : "在当前已上线的数据中检索名称；标识符定位覆盖全库。";
   }
   if (authors && status?.search_coverage?.catalog_scopes?.authors) {
     const counts = status.search_coverage.catalog_counts?.authors;
-    $("search-note").textContent =
-      "作者名称目录覆盖与已发布地学候选文献关联的作者；支持按机构名称与两位国家代码筛选；标识符详情仍覆盖全部已导入作者。" +
-      (counts
-        ? `已索引 ${fmt(counts.indexed_entities)} / ${fmt(counts.selected_ids)} 个关联 ID，${fmt(counts.missing_entities)} 个缺少实体元数据。`
-        : "");
+    tipText =
+      "作者名称目录覆盖与已发布候选文献关联的学者；支持按机构名称与两位国家代码筛选。" +
+      (counts ? ` 已索引 ${fmt(counts.indexed_entities)} / ${fmt(counts.selected_ids)} 个关联 ID。` : "");
   }
+  if ($("search-note")) $("search-note").textContent = tipText;
+  if ($("search-help-tip") && tipText) $("search-help-tip").setAttribute("data-tip", tipText);
+
   for (const el of [
     $("year"),
     $("author-query"),
@@ -347,7 +508,7 @@ function chooseEntity(entity) {
     ...Object.values(taxonomyControls).map($),
     $("license-filter"),
   ]) {
-    el.disabled = !works;
+    if (el) el.disabled = !works;
   }
   $("institution-filter").disabled = !(works || authors);
   $("country-filter").disabled = !(works || authors);
@@ -356,7 +517,7 @@ function chooseEntity(entity) {
   if (!authors) $("author-affiliation-filter").value = "";
   const foldBox = $("fold-versions");
   if (foldBox) {
-    foldBox.disabled = !(works && foldingReady && $("data-source").value !== "arxiv");
+    foldBox.disabled = !(works && foldingReady && $("data-source").value !== "arxiv" && dataMode !== "overlay_only");
     if (foldBox.disabled) foldBox.checked = false;
   }
   const groupSortOpt = $("sort")?.querySelector('option[value="group_cited_by_groups:desc"]');
@@ -373,68 +534,148 @@ function chooseEntity(entity) {
   for (const option of $("search-field").options) {
     option.disabled = !works && !["all", "title"].includes(option.value);
   }
-  if ($("search-field").selectedOptions[0].disabled) $("search-field").value = "all";
+  if ($("search-field").selectedOptions[0]?.disabled) $("search-field").value = "all";
   document.querySelectorAll(".collection-item").forEach(el => el.classList.toggle("active", el.dataset.entity === entity));
   updateSource();
   updateFilterSummary();
+}
+
+function applyBrandingAndPortals(st) {
+  const ui = st?.ui || {};
+  const emblem = ui.brand_emblem || "OA";
+  const title = ui.brand_title || "OpenAlex Local";
+  const sub = ui.brand_subtitle || "本地文献检索与引文工作台";
+  if ($("brand-emblem")) $("brand-emblem").textContent = emblem;
+  if ($("brand-title")) $("brand-title").textContent = title;
+  if ($("brand-subtitle")) $("brand-subtitle").textContent = sub;
+  document.title = `${title} · ${sub}`;
+
+  publicLithubUrl = ui.public_lithub_url || "";
+  publicLithubLabel = ui.public_lithub_label || "关联文献馆藏";
+  const lhAnchor = $("link-lithub-ui");
+  if (lhAnchor) {
+    if (publicLithubUrl) {
+      lhAnchor.href = publicLithubUrl;
+      lhAnchor.hidden = false;
+      if ($("label-lithub-ui")) $("label-lithub-ui").textContent = publicLithubLabel;
+      const hostTxt = formatEndpointHost(publicLithubUrl);
+      if ($("host-lithub-ui")) $("host-lithub-ui").textContent = hostTxt || "全文与文件管理中台";
+    } else {
+      lhAnchor.hidden = true;
+    }
+  }
 }
 
 async function refreshStatus() {
   const result = await request("/status");
   status = result.data;
   capabilities = (await request("/capabilities")).data;
+  applyBrandingAndPortals(status);
+
   $("export-note").textContent = capabilities.exports?.worker_ready
-    ? "导出 worker 正在运行。"
-    : "导出 worker 未运行；任务将排队，请在服务器启动 export-worker。";
+    ? "导出 worker 正在后台运行。"
+    : "导出 worker 未启动；提交的任务将排队保留，请在服务端启动 export-worker。";
   for (const [id, entity] of [
     ["author-id-filter", "authors"],
     ["institution-filter", "institutions"],
   ]) {
     $(id).placeholder = status.search_coverage?.entities?.[entity]?.ready
-      ? "输入名称选择身份，或直接填写 ID"
-      : "名称索引未发布；可直接填写 ID";
+      ? "输入名称选择候选，或直接填 ID"
+      : "名称索引未发布；直接填写 ID";
   }
   $("service-version").textContent = status.application_version ? "v" + status.application_version : "";
   $("snapshot-date").textContent = status.snapshot_date || "本地快照";
-  $("generation").textContent = status.generation;
+  $("generation").textContent = status.generation || "";
+
   const coverage = status.coverage || {};
-  $("works-count").textContent = fmt(coverage.works?.unique_entities || 0);
-  $("authors-count").textContent = fmt(coverage.authors?.unique_entities || 0);
-  $("entity-count").textContent = Object.keys(coverage).length;
+  const totalWorks = coverage.works?.unique_entities || 0;
+  const totalAuthors = coverage.authors?.unique_entities || 0;
+  $("works-count").textContent = fmt(totalWorks);
+  $("authors-count").textContent = fmt(totalAuthors);
+  $("entity-count").textContent = String(Object.keys(coverage).length || 21);
+  if ($("nav-works-pill")) $("nav-works-pill").textContent = compactCount(totalWorks);
+
   const searchCoverage = status.search_coverage || {};
+  const indexedWorks = searchCoverage.entities?.works?.indexed_entities || 0;
+  if ($("indexed-works-count")) $("indexed-works-count").textContent = fmt(indexedWorks);
+  if ($("hero-generation-label")) {
+    $("hero-generation-label").textContent = `${status.snapshot_date || "本地快照"} · ${status.generation || ""}`;
+  }
+  if ($("hero-scope-label")) {
+    $("hero-scope-label").textContent = status.search_ready
+      ? `范围：${(searchCoverage.published_scopes || []).join("、").replace("earth_sciences", "广义地球科学") || "已上线索引"}`
+      : "仅元数据与引文定位";
+  }
+
+  const ovl = status.overlay || capabilities.overlay || {};
+  if ($("overlay-works-count")) {
+    $("overlay-works-count").textContent = ovl.ready ? `+${fmt(ovl.works_count || 0)}` : "0";
+  }
+  if ($("hero-enrichment-label")) {
+    $("hero-enrichment-label").textContent = ovl.ready
+      ? `侧表扩展标签 ${fmt(ovl.enrichment_count || 0)} 篇`
+      : "增量层未启用或待写入";
+  }
+  if ($("nav-overlay-pill")) {
+    $("nav-overlay-pill").textContent = ovl.ready ? `+${compactCount(ovl.works_count || 0)}` : "基座";
+  }
+  if ($("hero-versions-label")) {
+    $("hero-versions-label").textContent = status.version_groups?.ready
+      ? `版本群 ${status.version_groups.release || "已就绪"}`
+      : `覆盖 ${Object.keys(coverage).length} 类实体`;
+  }
+
+  const ovlFresh = formatOverlayFreshness(ovl);
+  const ovlPill = $("overlay-freshness-pill");
+  if (ovlPill) {
+    ovlPill.textContent = ovlFresh;
+    ovlPill.hidden = !ovlFresh;
+  }
+
   $("coverage-note").textContent = !status.search_ready
-    ? "当前提供元数据与引用关系查询；文本索引为可选功能。"
+    ? "元数据与引文关系全库可查"
     : searchCoverage.engine === "manticore"
-    ? `已上线 ${fmt(searchCoverage.entities?.works?.indexed_entities || 0)} / ${fmt(searchCoverage.earth_expected)} 篇地学候选文献 · ${
-        searchCoverage.earth_complete ? "地学集合完整" : "分批上线，当前未命中不代表全库没有"
-      }`
-    : "DOI、详情和引用关系覆盖完整快照；名称检索按验收后的范围逐批上线。";
+    ? `全文索引 ${fmt(indexedWorks)} 篇${ovl.ready && ovl.works_count ? ` · 持续增量 +${fmt(ovl.works_count)} 篇` : ""}`
+    : "DOI、详情和引文覆盖完整快照";
+
   for (const option of $("earth-group").options) {
     option.disabled = !!option.value && !(searchCoverage.indexed_groups?.[option.value] > 0);
   }
-  if ($("earth-group").selectedOptions[0].disabled) $("earth-group").value = "";
-  $("search-scope").disabled = $("entity").value !== "works";
-  const ovlFresh = formatOverlayFreshness(status.overlay || capabilities.overlay);
-  $("availability").textContent = !status.metadata_ready
+  if ($("earth-group").selectedOptions[0]?.disabled) $("earth-group").value = "";
+
+  const fullAvail = !status.metadata_ready
     ? "元数据服务暂时不可用"
-    : `${status.metadata_complete ? "全量元数据可查" : "部分覆盖元数据可查"} · ${
+    : `${status.metadata_complete ? "全量快照可查" : "部分快照可查"} · ${
         status.search_ready
-          ? `文本检索可用 · ${
+          ? `文本检索可用 (${
               searchCoverage.global_search_complete
                 ? "全库"
                 : (searchCoverage.published_scopes || []).join("、").replace("earth_sciences", "广义地球科学")
-            }`
+            })`
           : "未发布文本索引"
       }${ovlFresh ? " · " + ovlFresh : ""}`;
-  $("search-note").textContent = status.search_ready
-    ? "支持题名、摘要、作者姓名及组合筛选；输入 DOI 或 OpenAlex ID 可直接定位。"
-    : "可通过 DOI / OpenAlex ID 查询详情与引用关系；按需构建并发布索引后可启用文本检索。";
+  $("availability").textContent = fullAvail;
+  if ($("availability-short")) {
+    $("availability-short").textContent = !status.metadata_ready
+      ? "服务未就绪"
+      : status.search_ready
+      ? ovl.ready
+        ? "快照 + Overlay 在线"
+        : "快照 + 检索在线"
+      : "元数据在线";
+  }
+  if ($("availability-tip")) $("availability-tip").setAttribute("data-tip", fullAvail);
+  if ($("live-dot")) {
+    $("live-dot").className = !status.metadata_ready ? "brand-dot crit" : "brand-dot";
+  }
+
   $("collections").replaceChildren();
   $("metadata-collections").replaceChildren();
   for (const [entity, label] of Object.entries(labels)) {
     const el = button(
       "",
       () => {
+        switchView("search");
         chooseEntity(entity);
         invalidateQuery();
         $("query").focus();
@@ -442,13 +683,50 @@ async function refreshStatus() {
       "collection-item"
     );
     el.dataset.entity = entity;
-    el.append(node("span", label), node("small", coverage[entity] ? fmt(coverage[entity].unique_entities) : "—"));
+    el.append(node("span", label), node("small", coverage[entity] ? compactCount(coverage[entity].unique_entities) : "—"));
     const ready = hasDirectory(entity) || searchCoverage.entities?.[entity]?.ready;
     el.title = ready ? "可按名称检索，或按 ID 查看详情" : "名称索引未发布；可按 ID 查看完整详情";
     $(ready || entity === "works" ? "collections" : "metadata-collections").append(el);
   }
+
   await loadTaxonomy();
+  renderTaxonomyBrowser();
   chooseEntity($("entity").value);
+  citationNetwork.refreshControls();
+}
+
+function renderTaxonomyBrowser() {
+  const box = $("taxonomy-browser");
+  if (!box) return;
+  if (!cachedDomains.length) {
+    box.replaceChildren(node("p", "当前部署未开放小型学科目录。", "muted small"));
+    return;
+  }
+  box.replaceChildren();
+  for (const dom of cachedDomains) {
+    const domId = directoryValue("domains", dom.id);
+    const grp = node("div", undefined, "tax-domain-group");
+    const head = node("div", undefined, "tax-domain-head");
+    head.append(
+      node("span", dom.display_name || domId),
+      button("检索该领域文献", () => navigateWorks("domains", dom.id), "btn btn-xs btn-ghost")
+    );
+    grp.append(head);
+    const relatedFields = cachedFields.filter(f => {
+      const fDom = f.domain?.id ? directoryValue("domains", f.domain.id) : "";
+      return !fDom || fDom === domId;
+    });
+    if (relatedFields.length) {
+      const chips = node("div", undefined, "tax-field-chips");
+      for (const fld of relatedFields.slice(0, 12)) {
+        chips.append(
+          button(fld.display_name || directoryValue("fields", fld.id), () => navigateWorks("fields", fld.id), "btn btn-xs")
+        );
+      }
+      grp.append(chips);
+    }
+    box.append(grp);
+  }
 }
 
 async function connect(event) {
@@ -468,10 +746,50 @@ async function connect(event) {
     $("workspace").hidden = false;
     $("connection").hidden = true;
     $("disconnect").hidden = status.auth_required === false;
-    for (const btn of document.querySelectorAll("[data-workbench-tab]")) btn.hidden = false;
     workbench.refreshBadge();
+    await handleInitialDeepLink();
   } catch (error) {
+    if (error?.status === 401) {
+      $("workspace").hidden = true;
+      $("connection").hidden = false;
+      $("api-key")?.focus();
+    }
     message(error.message);
+  }
+}
+
+let deepLinkHandled = false;
+async function handleInitialDeepLink() {
+  if (deepLinkHandled) return;
+  deepLinkHandled = true;
+
+  const rawHash = (location.hash || "").replace(/^#/, "");
+  const hashParams = new URLSearchParams(rawHash);
+  const hashView = hashParams.get("view");
+  const hashId = hashParams.get("id");
+  const hashPaper = hashParams.get("paper");
+
+  if (hashView === "network" && hashId) {
+    openCitationNetwork(hashId);
+    return;
+  }
+  if (hashPaper) {
+    switchView("search", false);
+    $("query").value = hashPaper;
+    await search(null);
+    return;
+  }
+  if (hashView && VIEW_META[hashView]) {
+    switchView(hashView, false);
+    if (hashView === "workbench") workbench.open("batch", false);
+    return;
+  }
+
+  // Auto-run search/lookup when incoming deep link carries ?query=... or overlay_only browse
+  const urlParams = new URLSearchParams(location.search);
+  const qVal = (urlParams.get("query") || "").trim();
+  if (qVal || dataMode === "overlay_only") {
+    await search(null);
   }
 }
 
@@ -492,12 +810,20 @@ function renderSkeletons(count = 3) {
 function card(r, entity) {
   const article = node("article", undefined, "result-card");
   article.dataset.id = r.id;
+  const sid = shortId(r.id);
+
   const meta = node("div", undefined, "result-meta");
-  meta.append(node("span", r.publication_year || labels[entity]), node("span", r.type || ""));
-  if (r.open_access?.is_oa) meta.append(node("span", "OPEN ACCESS", "tag oa"));
+  meta.append(node("span", r.publication_year || labels[entity], "result-year-pill"));
+  if (r.type) meta.append(node("span", r.type, "badge badge-neutral"));
+  if (r.open_access?.is_oa) meta.append(node("span", "OA", "tag oa"));
+  for (const badge of extractLithubBadges(r, lastOverlayHitIds)) {
+    const el = node("span", badge.text, badge.cls);
+    if (badge.title) el.title = badge.title;
+    meta.append(el);
+  }
 
   const title = node("h3");
-  const titleBtn = button("", () => loadDetail(entity, r.id), "title-button");
+  const titleBtn = button("", () => loadDetail(entity, sid), "title-button");
   titleBtn.append(highlightFragment(r.title || r.display_name || r.id, lastSearchTerms));
   title.append(titleBtn);
   article.append(meta, title);
@@ -506,18 +832,22 @@ function card(r, entity) {
     const info = [r.orcid, r.ror, r.country_code, ...(r.last_known_institutions || []).map(i => i.display_name)]
       .filter(Boolean)
       .join(" · ");
-    if (info) article.append(node("p", info));
+    if (info) article.append(node("p", info, "result-subline"));
   }
   if (r.source === "arxiv") {
     article.append(
-      node("p", r.authors),
-      node("p", `arXiv · ${(r.categories || []).join(" · ")} · 首次提交 ${r.first_submitted?.slice(0, 10)}`)
+      node("p", r.authors, "result-subline"),
+      node("p", `arXiv · ${(r.categories || []).join(" · ")} · 首次提交 ${r.first_submitted?.slice(0, 10)}`, "result-subline")
     );
   }
-  const names = (r.authorships || []).slice(0, 3).map(a => a.author?.display_name).filter(Boolean);
-  if (names.length) article.append(node("p", names.join(" · ") + (r.authorships.length > 3 ? " 等" : "")));
-  if (r.primary_location?.source?.display_name) article.append(node("p", r.primary_location.source.display_name));
-  article.append(node("p", r.doi || (entity === "works" ? "源记录未提供 DOI" : r.id)));
+  const names = (r.authorships || []).slice(0, 4).map(a => a.author?.display_name || a.raw_author_name).filter(Boolean);
+  const venue = r.primary_location?.source?.display_name;
+  const subParts = [
+    names.length ? names.join(" · ") + ((r.authorships || []).length > 4 ? " 等" : "") : "",
+    venue || "",
+    cleanDoi(r.doi) || (entity === "works" ? sid : shortId(r.id)),
+  ].filter(Boolean);
+  if (subParts.length) article.append(node("p", subParts.join(" · "), "result-subline"));
 
   const tags = node("div", undefined, "result-tags");
   if (r.cited_by_count != null) tags.append(node("span", `源被引数 ${fmt(r.cited_by_count)}`, "tag"));
@@ -537,11 +867,6 @@ function card(r, entity) {
   }
   if (r.doi_conflict) tags.append(node("span", "DOI 冲突", "tag warn"));
   if (r.preprint_warning) tags.append(node("span", "疑似误标预印本", "tag warn"));
-  for (const badge of extractLithubBadges(r, lastOverlayHitIds)) {
-    const el = node("span", badge.text, badge.cls);
-    if (badge.title) el.title = badge.title;
-    tags.append(el);
-  }
   if (tags.childNodes.length) article.append(tags);
 
   if (entity === "works") {
@@ -556,8 +881,19 @@ function card(r, entity) {
       else selectedWorks.delete(r.id);
       updateSelection();
     });
-    label.append(box, node("span", "选择导出"));
+    label.append(box, node("span", "选择"));
     actions.append(label);
+
+    if (r.source !== "arxiv" && (/^W\d+$/.test(sid) || sid.startsWith("OVL:"))) {
+      actions.append(
+        button("引文图谱", () => openCitationNetwork(sid), "btn btn-xs btn-ghost")
+      );
+    }
+
+    const lhLinks = buildLithubLinks(publicLithubUrl, r);
+    if (lhLinks.readerUrl) {
+      actions.append(safeLink(lhLinks.readerUrl, "LitHub 全文 ↗", "btn btn-xs btn-accent"));
+    }
 
     const abstractText = r.source === "arxiv" ? r.abstract : reconstructAbstract(r.abstract_inverted_index);
     let absBox = null;
@@ -572,31 +908,31 @@ function card(r, entity) {
           absBox.hidden = !absBox.hidden;
           absBtn.textContent = absBox.hidden ? "摘要" : "收起摘要";
         }
-      }, "quiet");
+      }, "btn btn-xs btn-ghost");
       actions.append(absBtn);
     }
 
     const doiVal = cleanDoi(r.doi);
     if (doiVal) {
       actions.append(
-        button("复制 DOI", async () => {
+        button("DOI", async () => {
           await copyText(doiVal);
           toast("已复制 DOI：" + doiVal);
-        }, "quiet")
+        }, "btn btn-xs btn-ghost")
       );
     }
     actions.append(
       button("BibTeX", async () => {
         await copyText(formatBibtex(r));
         toast("已复制 BibTeX");
-      }, "quiet")
+      }, "btn btn-xs btn-ghost")
     );
     const favBtn = button(isInBasket(r.id) ? "已收藏" : "收藏", () => {
       const saved = toggleBasketItem(r);
       favBtn.textContent = saved ? "已收藏" : "收藏";
       workbench.refreshBadge();
       toast(saved ? "已加入本地收藏夹" : "已从收藏夹移除");
-    }, "quiet");
+    }, "btn btn-xs btn-ghost");
     actions.append(favBtn);
     article.append(actions);
   }
@@ -607,6 +943,7 @@ function card(r, entity) {
 async function search(event, more = false) {
   event?.preventDefault();
   if (busy) return;
+  if (activeView !== "search") switchView("search", false);
   busy = true;
   $("search-button").disabled = true;
   $("more-results").disabled = true;
@@ -620,6 +957,9 @@ async function search(event, more = false) {
     }
     const value = $("query").value.trim();
     const entity = $("entity").value;
+    const isOverlayOnly = entity === "works" && dataMode === "overlay_only";
+    const includeOverlayParam = entity === "works" && dataMode === "baseline" ? "false" : "true";
+
     if (!more) {
       selectedWorks.clear();
       loadedWorks.clear();
@@ -637,6 +977,7 @@ async function search(event, more = false) {
         return;
       }
       if (
+        !isOverlayOnly &&
         !hasDirectory(entity) &&
         (value || $("author-query").value.trim() || $("earth-group").value) &&
         (!status?.search_ready || status?.search_coverage?.entities?.[entity]?.ready === false)
@@ -646,6 +987,7 @@ async function search(event, more = false) {
     }
     if (
       !more &&
+      !isOverlayOnly &&
       !hasDirectory(entity) &&
       !Object.values(directoryWorkControls).some(id => $(id).value.trim()) &&
       !value &&
@@ -661,7 +1003,7 @@ async function search(event, more = false) {
       !$("language-filter").value.trim() &&
       !$("earth-group").value
     ) {
-      throw new Error("请输入检索词、作者或筛选条件。");
+      throw new Error("请输入检索词、作者或筛选条件（或切换至「仅最新增量 (Overlay)」直接浏览最新入库文献）。");
     }
 
     const filters = [];
@@ -725,7 +1067,7 @@ async function search(event, more = false) {
       entity === "works" && status?.version_groups?.group_metrics_ready
         ? baseSelect + ",version_group_summary,citation_counts_summary,doi_conflict,preprint_warning"
         : baseSelect;
-    if (entity === "works" && status?.overlay?.ready) {
+    if (entity === "works" && status?.overlay?.ready && includeOverlayParam !== "false") {
       selectFields += ",lithub_enrichment";
     }
     const params = more
@@ -738,6 +1080,10 @@ async function search(event, more = false) {
           select: selectFields,
         };
     if (!more) {
+      if (entity === "works") {
+        if (includeOverlayParam === "false") params.include_overlay = "false";
+        if (isOverlayOnly) params.overlay_only = "true";
+      }
       if ($("author-query").value.trim()) params.author_search = $("author-query").value.trim();
       if (entity === "authors" && $("author-affiliation-filter").value.trim()) {
         params.affiliation_search = $("author-affiliation-filter").value.trim();
@@ -751,11 +1097,11 @@ async function search(event, more = false) {
 
     const usedEntity = more ? nextResults.entity : entity;
     let route = more ? nextResults.route : `/v1/${usedEntity}`;
-    const explicitMetadata = !more && usedEntity === "works" && params.search_scope === "metadata";
+    const explicitMetadata = !more && usedEntity === "works" && params.search_scope === "metadata" && !isOverlayOnly;
     if (explicitMetadata && (value || $("author-query").value.trim())) {
       throw new Error("全部已导入元数据范围不支持全文关键词检索；请清空检索词或切回已上线范围。");
     }
-    if ((!more && !status?.search_ready && !value && !$("author-query").value.trim()) || explicitMetadata) {
+    if ((!more && !isOverlayOnly && !status?.search_ready && !value && !$("author-query").value.trim()) || explicitMetadata) {
       route = `/${usedEntity}`;
       delete params.search;
       delete params.search_field;
@@ -786,7 +1132,7 @@ async function search(event, more = false) {
     if (!more) $("results").replaceChildren(renderSkeletons(3));
     const { data } = await request(route, params);
     if (revision !== searchRevision) return;
-    if (usedEntity === "works") {
+    if (usedEntity === "works" && !isOverlayOnly) {
       lastQuery = {
         route,
         params: Object.fromEntries(Object.entries(params).filter(([k]) => !["cursor", "per_page", "select"].includes(k))),
@@ -803,29 +1149,36 @@ async function search(event, more = false) {
       $("results").append(
         node(
           "p",
-          data.meta.earth_complete === false
+          isOverlayOnly
+            ? "当前 Overlay 增量层暂无匹配记录。"
+            : data.meta.earth_complete === false
             ? "当前已上线集合没有匹配；其余地学文献仍在逐批上线。"
-            : "没有匹配的记录。可以调整检索词或筛选条件。",
+            : "没有匹配的记录。可以调整检索词、筛选条件或数据口径。",
           "empty"
         )
       );
     }
-    const coverageLabel = data.meta.search_scope
-      ? ` · ${
-          data.meta.search_scope === "metadata"
-            ? "全部已导入元数据"
-            : data.meta.search_scope === "earth_sciences"
-            ? "广义地球科学"
-            : "全部已上线范围"
-        }`
-      : "";
-    $("result-count").textContent = `${data.meta.count_relation === "gte" ? "≥ " : ""}${fmt(data.meta.count)} 条${coverageLabel}`;
+    const modeSuffix =
+      dataMode === "overlay_only"
+        ? " · 最新增量 Overlay"
+        : dataMode === "baseline"
+        ? " · 冻结快照基线"
+        : data.meta.search_scope
+        ? ` · ${
+            data.meta.search_scope === "metadata"
+              ? "全部已导入元数据"
+              : data.meta.search_scope === "earth_sciences"
+              ? "广义地球科学"
+              : "全部已上线范围"
+          }`
+        : "";
+    $("result-count").textContent = `${data.meta.count_relation === "gte" ? "≥ " : ""}${fmt(data.meta.count)} 条${modeSuffix}`;
     const elapsed = Math.max(1, Math.round(performance.now() - t0));
-    if ($("query-timing")) $("query-timing").textContent = `耗时 ${elapsed} ms`;
+    if ($("query-timing")) $("query-timing").textContent = `${elapsed} ms`;
     if (!more) {
       const histLabel = [
         labels[usedEntity] || usedEntity,
-        value || (filters.length ? filters.slice(0, 2).join(", ") : "筛选查询"),
+        value || (isOverlayOnly ? "最新增量流" : filters.length ? filters.slice(0, 2).join(", ") : "筛选查询"),
       ].join(" · ");
       recordSearchHistory({ label: histLabel, search: location.search || "?" });
     }
@@ -858,13 +1211,19 @@ async function loadDetail(
   versionContext = null,
   fromBack = false
 ) {
-  if (String(value).startsWith("arxiv:") && scheme !== "arxiv") return loadArxiv(value, replaceResults, preferPublication, fromBack);
+  if (activeView !== "search") switchView("search", false);
+  if (String(value).startsWith("arxiv:") && scheme !== "arxiv" && $("data-source").value === "arxiv") {
+    return loadArxiv(value, replaceResults, preferPublication, fromBack);
+  }
   const ticket = ++detailRequest;
   edgeRequest++;
   message();
   try {
     const lookupParams = { scheme, identifier: value };
-    if (entity === "works" && status?.overlay?.ready) lookupParams.include_lithub = "true";
+    if (entity === "works") {
+      if (dataMode === "baseline") lookupParams.include_overlay = "false";
+      else if (status?.overlay?.ready) lookupParams.include_lithub = "true";
+    }
     const response = await request(`/v1/${entity}/lookup`, lookupParams);
     if (ticket !== detailRequest) return;
     if (response.ambiguous) {
@@ -912,7 +1271,7 @@ async function loadDetail(
           await renderVersionCandidates(record.id.split("/").pop(), group.relationship_release, ticket);
         }
       } catch (error) {
-        if (ticket === detailRequest) $("detail").append(node("p", "OpenAlex 版本组暂不可用：" + error.message, "subtle"));
+        if (ticket === detailRequest) $("detail").append(node("p", "版本组暂不可用：" + error.message, "muted small"));
       }
     }
     if (entity === "works" && isCanonicalW && status?.arxiv?.ready) {
@@ -931,16 +1290,16 @@ async function loadDetail(
           return;
         }
         for (const r of linked.results) {
-          $("detail").prepend(button("已确认关联 · 查看 arXiv 预印本", () => loadArxiv(r.id, false, false)));
+          $("detail").prepend(button("已确认关联 · 查看 arXiv 预印本", () => loadArxiv(r.id, false, false), "btn btn-xs"));
         }
       } catch (error) {
-        if (ticket === detailRequest) $("detail").append(node("p", "版本关联暂不可用：" + error.message, "subtle"));
+        if (ticket === detailRequest) $("detail").append(node("p", "版本关联暂不可用：" + error.message, "muted small"));
       }
     }
     document.querySelectorAll(".result-card").forEach(el =>
       el.classList.toggle("selected", el.dataset.id.split("/").pop() === (versionContext?.requested_openalex_id || record.id.split("/").pop()))
     );
-    if (innerWidth < 761) {
+    if (innerWidth < 960) {
       $("detail").scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
     }
   } catch (error) {
@@ -953,17 +1312,17 @@ function renderVersionGroup(group) {
   box.setAttribute("aria-label", "已确认的文献版本");
   const displayed = record.id.split("/").pop();
   box.append(
-    node("h3", "已确认的文献版本", "block-title"),
-    node("p", `命中记录 ${group.requested_openalex_id} · 当前显示 ${displayed} · 关系版本 ${group.relationship_release}`, "subtle"),
-    node("p", "摘要、作者、开放获取和引用关系均属于当前显示的记录；版本间不混用。", "subtle")
+    node("h3", "已确认的文献版本群", "block-title"),
+    node("p", `命中记录 ${group.requested_openalex_id} · 当前显示 ${displayed} · 关系版本 ${group.relationship_release}`, "muted small"),
+    node("p", "摘要、作者、开放获取和单记录引用关系均属于当前显示记录；版本间不混用。", "muted xsmall")
   );
   if (group.assessment_mode === "automatic_rules") {
-    box.append(node("p", "关联由自动规则判定，未经人工核验。", "subtle"));
+    box.append(node("p", "关联由自动规则判定，未经人工核验。", "muted xsmall"));
   }
   const controls = node("div", undefined, "version-controls");
   for (const member of group.records) {
     const label = (member.openalex_id === group.preferred_openalex_id ? "发表版" : "其他版本") + " · " + (member.record.title || member.openalex_id);
-    const b = button(label, () => loadDetail("works", member.openalex_id, "openalex", false, false, group), "secondary");
+    const b = button(label, () => loadDetail("works", member.openalex_id, "openalex", false, false, group), "btn btn-xs");
     b.setAttribute("aria-pressed", String(member.openalex_id === displayed));
     controls.append(b);
   }
@@ -975,7 +1334,7 @@ function renderVersionGroup(group) {
       a.download = group.group_id + ".json";
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }, "secondary")
+    }, "btn btn-xs btn-ghost")
   );
   const evidence = node("details");
   const summary = node("summary", "关联证据与判定方式");
@@ -990,17 +1349,17 @@ async function renderVersionCandidates(work, release, ticket) {
   const box = node("details", undefined, "version-group");
   box.append(
     node("summary", `待审核版本候选 · ${data.results.length}${data.next_cursor ? "+" : ""} 条`),
-    node("p", `处理状态：${data.processing_state}；候选不会自动替换当前文献。`, "subtle")
+    node("p", `处理状态：${data.processing_state}；候选不会自动替换当前文献。`, "muted small")
   );
   for (const r of data.results) {
-    const p = node("div");
+    const p = node("div", undefined, "detail-actions");
     p.append(
-      button(r.target.title || r.target_id, () => loadDetail("works", r.target_id, "openalex", false, false), "secondary"),
+      button(r.target.title || r.target_id, () => loadDetail("works", r.target_id, "openalex", false, false), "btn btn-xs"),
       node("pre", JSON.stringify(r.evidence, null, 2), "raw-json")
     );
     box.append(p);
   }
-  if (data.next_cursor) box.append(node("p", "更多候选可通过 API 的 next_cursor 分页查看。", "subtle"));
+  if (data.next_cursor) box.append(node("p", "更多候选可通过 API 的 next_cursor 分页查看。", "muted small"));
   $("detail").append(box);
 }
 
@@ -1019,7 +1378,7 @@ function renderDetail() {
       button(`← 返回上一条：${prev.title.slice(0, 38)}`, () => {
         const target = popBreadcrumb();
         if (target) loadDetail(target.entity, target.id, "openalex", false, false, null, true);
-      }, "quiet")
+      }, "btn btn-xs btn-ghost")
     );
     root.append(bc);
   }
@@ -1033,7 +1392,7 @@ function renderDetail() {
       fav.textContent = saved ? "已收藏" : "收藏";
       workbench.refreshBadge();
       toast(saved ? "已加入本地收藏夹" : "已从收藏夹移除");
-    }, "quiet");
+    }, "btn btn-xs btn-ghost");
     topActs.append(fav);
   }
   topActs.append(
@@ -1044,14 +1403,14 @@ function renderDetail() {
       a.download = (record.id?.split("/").pop() || "record") + ".json";
       a.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
-    }, "secondary")
+    }, "btn btn-xs")
   );
   top.append(topActs);
   root.append(top, node("h2", record.title || record.display_name || record.id, "record-title"));
 
   const meta = node("div", undefined, "record-meta");
-  if (record.publication_year) meta.append(node("span", record.publication_year, "tag"));
-  if (record.type) meta.append(node("span", record.type, "tag"));
+  if (record.publication_year) meta.append(node("span", record.publication_year, "result-year-pill"));
+  if (record.type) meta.append(node("span", record.type, "badge badge-neutral"));
   if (record.doi) {
     meta.append(
       safeLink(record.doi.startsWith("http") ? record.doi : "https://doi.org/" + record.doi, cleanDoi(record.doi))
@@ -1064,36 +1423,51 @@ function renderDetail() {
   }
   root.append(meta);
 
+  // Primary Hub Action Bar: Citation Network + LitHub Fulltext Reader
+  const sid = shortId(record.id);
   if (recordEntity === "works" || recordEntity === "arxiv") {
+    const heroBar = node("div", undefined, "hero-action-bar");
+    if (recordEntity === "works" && (/^W\d+$/.test(sid) || sid.startsWith("OVL:"))) {
+      const netBtn = button("", () => openCitationNetwork(sid), "btn btn-primary btn-sm");
+      netBtn.append(icon("network", { size: 13.5 }), node("span", "展开引文网络"));
+      heroBar.append(netBtn);
+    }
+    const lhLinks = buildLithubLinks(publicLithubUrl, record);
+    if (lhLinks.readerUrl) {
+      heroBar.append(safeLink(lhLinks.readerUrl, "去 LitHub 阅读全文 ↗", "btn btn-accent btn-sm"));
+    } else if (lhLinks.paperUrl) {
+      heroBar.append(safeLink(lhLinks.paperUrl, "查看 LitHub 采集档案 ↗", "btn btn-sm"));
+    }
+    if (heroBar.childNodes.length) root.append(heroBar);
+
     const citeBar = node("div", undefined, "cite-bar");
     citeBar.setAttribute("aria-label", "引用与标识复制");
     const doiClean = cleanDoi(record.doi);
-    const idClean = shortId(record.id);
     citeBar.append(
       button("复制 BibTeX", async () => {
         await copyText(formatBibtex(record));
         toast("已复制 BibTeX");
-      }, "quiet"),
+      }, "btn btn-xs btn-ghost"),
       button("复制 APA", async () => {
         await copyText(formatApa(record));
         toast("已复制 APA 引用");
-      }, "quiet"),
+      }, "btn btn-xs btn-ghost"),
       button("复制 RIS", async () => {
         await copyText(formatRis(record));
         toast("已复制 RIS 引用");
-      }, "quiet")
+      }, "btn btn-xs btn-ghost")
     );
     const doiBtn = button("复制 DOI", async () => {
       await copyText(doiClean);
       toast("已复制 DOI：" + doiClean);
-    }, "quiet");
+    }, "btn btn-xs btn-ghost");
     doiBtn.disabled = !doiClean;
     citeBar.append(
       doiBtn,
       button("复制 ID", async () => {
-        await copyText(idClean);
-        toast("已复制 ID：" + idClean);
-      }, "quiet")
+        await copyText(sid);
+        toast("已复制 ID：" + sid);
+      }, "btn btn-xs btn-ghost")
     );
     root.append(citeBar);
   }
@@ -1116,7 +1490,7 @@ function renderDetail() {
     ["引用关系", relations],
     ["全部字段", raw],
   ]) {
-    if (label === "引用关系" && (recordEntity !== "works" || !/^W\d+$/.test(shortId(record.id)))) continue;
+    if (label === "引用关系" && (recordEntity !== "works" || !/^W\d+$/.test(sid))) continue;
     const b = button(label, () => activate(label, render), "");
     b.setAttribute("role", "tab");
     b.setAttribute("aria-controls", "record-pane");
@@ -1145,13 +1519,13 @@ function renderLocationsCard(pane) {
   const locs = extractLocations(record);
   const oa = record.open_access;
   if (!locs.length && !oa) return;
-  pane.append(node("h3", "开放获取与全文链接", "block-title"));
+  pane.append(node("h3", "开放获取与全文位置", "block-title"));
   if (oa) {
     pane.append(
       node(
         "p",
         oa.is_oa ? `开放获取 · ${oa.oa_status || "OA"}${oa.any_repository_has_fulltext ? " · 含仓储全文" : ""}` : "源记录未标为开放获取",
-        "subtle"
+        "muted small"
       )
     );
   }
@@ -1179,7 +1553,7 @@ function renderLocationsCard(pane) {
 function renderCitationMetricsCard(pane) {
   if (recordEntity !== "works") return;
   const cardEl = node("section", undefined, "metrics-card");
-  cardEl.append(node("h3", "计量与年度被引趋势", "block-title"));
+  cardEl.append(node("h3", "引文计量与年度被引趋势", "block-title"));
   const nums = node("div", undefined, "metrics-nums");
   const addNum = (label, value) => {
     const cell = node("div", undefined, "metric-cell");
@@ -1189,37 +1563,39 @@ function renderCitationMetricsCard(pane) {
   addNum("源被引数", record.cited_by_count != null ? fmt(record.cited_by_count) : "—");
   addNum("源参考数", Array.isArray(record.referenced_works) ? fmt(record.referenced_works.length) : "—");
   if (record.citation_counts_summary?.dedup_cited_by_groups != null) {
-    addNum("去重被引", fmt(record.citation_counts_summary.dedup_cited_by_groups));
+    addNum("去重群被引", fmt(record.citation_counts_summary.dedup_cited_by_groups));
   }
   cardEl.append(nums);
 
   const spark = renderYearSparkline(record.counts_by_year);
   if (spark) cardEl.append(spark);
 
-  const liveResult = node("div", undefined, "live-metrics-note");
-  const verifyBtn = button("核验本地实时引文计数", async () => {
-    verifyBtn.disabled = true;
-    liveResult.replaceChildren(node("p", "正在从本地引用索引核验…", "subtle"));
-    try {
-      const wid = shortId(record.id);
-      const useGroup = currentVersionGroup?.state === "confirmed" && status?.version_groups?.group_metrics_ready;
-      const { data } = await request(`/v1/works/${wid}/citation-counts`, useGroup ? { scope: "group" } : null);
-      liveResult.replaceChildren();
-      const parts = [
-        `本地反向施引：${fmt(data.local_cited_by_count)}`,
-        data.dedup_cited_by_groups != null ? `去重被引群：${fmt(data.dedup_cited_by_groups)}` : "",
-        data.citing_dedup_reduction ? `去重合并：-${fmt(data.citing_dedup_reduction)}` : "",
-        data.resolved_reference_targets != null ? `已解析参考目标：${fmt(data.resolved_reference_targets)}` : "",
-      ].filter(Boolean);
-      liveResult.append(node("p", parts.join(" · "), "subtle"));
-    } catch (err) {
-      liveResult.replaceChildren(node("p", "本地计数核验失败：" + err.message, "subtle"));
-    } finally {
-      verifyBtn.disabled = false;
-    }
-  }, "quiet");
-  liveResult.append(verifyBtn);
-  cardEl.append(liveResult);
+  const sid = shortId(record.id);
+  if (/^W\d+$/.test(sid)) {
+    const liveResult = node("div", undefined, "live-metrics-note");
+    const verifyBtn = button("核验本地实时引文计数", async () => {
+      verifyBtn.disabled = true;
+      liveResult.replaceChildren(node("p", "正在从本地引用索引核验…", "muted small"));
+      try {
+        const useGroup = currentVersionGroup?.state === "confirmed" && status?.version_groups?.group_metrics_ready;
+        const { data } = await request(`/v1/works/${sid}/citation-counts`, useGroup ? { scope: "group" } : null);
+        liveResult.replaceChildren();
+        const parts = [
+          `本地反向施引：${fmt(data.local_cited_by_count)}`,
+          data.dedup_cited_by_groups != null ? `去重被引群：${fmt(data.dedup_cited_by_groups)}` : "",
+          data.citing_dedup_reduction ? `去重合并：-${fmt(data.citing_dedup_reduction)}` : "",
+          data.resolved_reference_targets != null ? `已解析参考目标：${fmt(data.resolved_reference_targets)}` : "",
+        ].filter(Boolean);
+        liveResult.append(node("p", parts.join(" · "), "muted small"));
+      } catch (err) {
+        liveResult.replaceChildren(node("p", "本地计数核验失败：" + err.message, "muted small"));
+      } finally {
+        verifyBtn.disabled = false;
+      }
+    }, "btn btn-xs btn-ghost");
+    liveResult.append(verifyBtn);
+    cardEl.append(liveResult);
+  }
   pane.append(cardEl);
 }
 
@@ -1241,12 +1617,12 @@ function renderAuthorWorkspace(pane) {
 
   const actions = node("div", undefined, "detail-actions live-metrics-note");
   actions.append(
-    button("查看全库跨学科文献 (metadata)", () => navigateWorks("authors", record.id, { scope: "metadata" }), "secondary")
+    button("查看全库跨学科文献 (metadata)", () => navigateWorks("authors", record.id, { scope: "metadata" }), "btn btn-sm")
   );
   const topWrap = node("div", undefined, "wb-list live-metrics-note");
   const topBtn = button("加载代表作 Top 10", async () => {
     topBtn.disabled = true;
-    topWrap.replaceChildren(node("p", "正在检索该学者的代表作…", "subtle"));
+    topWrap.replaceChildren(node("p", "正在检索该学者的代表作…", "muted small"));
     try {
       const aid = shortId(record.id);
       const folding = !!status?.version_groups?.search_folding;
@@ -1260,23 +1636,23 @@ function renderAuthorWorkspace(pane) {
       const { data } = await request("/v1/works", params);
       topWrap.replaceChildren();
       if (!data.results?.length) {
-        topWrap.append(node("p", "当前已上线文本索引中暂无该学者的文献；可点击上方查看全库元数据。", "subtle"));
+        topWrap.append(node("p", "当前已上线文本索引中暂无该学者的文献；可点击上方查看全库元数据。", "muted small"));
       } else {
         for (const w of data.results) {
           const row = node("div", undefined, "wb-cand");
           row.append(
             button(`${w.title || w.id} (${w.publication_year || "—"})`, () => loadDetail("works", shortId(w.id)), "title-button"),
-            node("span", `被引 ${fmt(w.cited_by_count)}`, "subtle")
+            node("span", `被引 ${fmt(w.cited_by_count)}`, "muted xsmall")
           );
           topWrap.append(row);
         }
       }
     } catch (err) {
-      topWrap.replaceChildren(node("p", "加载代表作失败：" + err.message, "subtle"));
+      topWrap.replaceChildren(node("p", "加载代表作失败：" + err.message, "muted small"));
     } finally {
       topBtn.disabled = false;
     }
-  }, "quiet");
+  }, "btn btn-sm btn-ghost");
   actions.append(topBtn);
   ws.append(actions, topWrap);
   pane.append(ws);
@@ -1284,14 +1660,14 @@ function renderAuthorWorkspace(pane) {
 
 function overview(pane) {
   pane.replaceChildren();
-  pane.append(node("p", record.id, "field-summary"));
+  pane.append(node("p", record.id, "mono xsmall muted"));
   if (record.source === "arxiv") {
     pane.append(
       node("p", record.authors),
-      node("p", `首次提交 ${record.first_submitted} · 最新提交 ${record.latest_submitted}`),
-      node("p", (record.categories || []).join(" · ")),
+      node("p", `首次提交 ${record.first_submitted} · 最新提交 ${record.latest_submitted}`, "muted small"),
+      node("p", (record.categories || []).join(" · "), "mono xsmall"),
       node("p", record.abstract, "abstract"),
-      node("p", "arXiv 元数据未提供参考文献列表；已确认发表版的引用关系属于发表版。", "subtle")
+      node("p", "arXiv 元数据未提供参考文献列表；已确认发表版的引用关系属于发表版。", "muted small")
     );
     renderLocationsCard(pane);
     if (record.version_links) {
@@ -1299,7 +1675,8 @@ function overview(pane) {
         pane.append(
           button(
             `${v.kind === "publication" ? "查看发表版及其参考文献" : "查看 OpenAlex 预印本"}：${v.title || v.openalex_id}`,
-            () => loadDetail("works", v.openalex_id)
+            () => loadDetail("works", v.openalex_id),
+            "btn btn-sm"
           )
         );
       }
@@ -1312,23 +1689,25 @@ function overview(pane) {
     const abs = reconstructAbstract(record.abstract_inverted_index);
     if (abs) pane.append(node("h3", "摘要", "block-title"), node("p", abs, "abstract"));
   } else if (recordEntity === "works") {
-    pane.append(node("p", "源记录未提供摘要。", "subtle"));
+    pane.append(node("p", "源记录未提供摘要。", "muted small"));
   }
 
   renderCitationMetricsCard(pane);
   if (recordEntity === "works" && record.lithub_enrichment) {
     const enr = record.lithub_enrichment;
     const sec = node("section", undefined, "metrics-card author-workspace");
-    sec.append(node("h3", "LitHub 语料与学科增量信息", "block-title"));
+    sec.append(node("h3", "LitHub 馆藏语料与学科增量信息", "block-title"));
     const lines = [
+      enr.elh_id ? `馆藏号：${enr.elh_id}` : "",
       enr.overlay_source ? `增量来源：${enr.overlay_source}` : "",
       enr.article_kind ? `类型：${enr.article_kind}` : "",
       enr.queue_tier ? `优先级：${enr.queue_tier}` : "",
-      enr.bucket ? `归档分桶：${enr.bucket}` : "",
-      enr.year_release_id ? `语料版本：${enr.year_release_id}` : "",
+      enr.bucket ? `年份桶：${enr.bucket}` : "",
+      enr.year_release_id ? `语料包：${enr.year_release_id}` : "",
+      enr.figure_count != null ? `提取图表：${fmt(enr.figure_count)} 幅` : "",
       enr.status ? `采集状态：${enr.status}` : "",
     ].filter(Boolean);
-    if (lines.length) sec.append(node("p", lines.join(" · "), "subtle"));
+    if (lines.length) sec.append(node("p", lines.join(" · "), "muted small"));
     const badgeRow = node("div", undefined, "result-tags");
     for (const badge of extractLithubBadges(record, lastOverlayHitIds)) {
       const el = node("span", badge.text, badge.cls);
@@ -1347,7 +1726,7 @@ function overview(pane) {
       const li = node("li");
       if (a.author?.id) li.append(entityButton("authors", a.author));
       else li.append(node("span", a.raw_author_name || "未提供姓名"));
-      if (a.is_corresponding) li.append(node("span", " · 通讯作者", "subtle"));
+      if (a.is_corresponding) li.append(node("span", " · 通讯作者", "muted xsmall"));
       const institutions = node("div", undefined, "institutions");
       for (const i of a.institutions || []) {
         if (institutions.childNodes.length) institutions.append(document.createTextNode(" · "));
@@ -1361,7 +1740,7 @@ function overview(pane) {
 
   const source = record.primary_location?.source;
   if (source?.id) {
-    pane.append(node("h3", "主要来源", "block-title"), entityButton("sources", source));
+    pane.append(node("h3", "主要出版来源", "block-title"), entityButton("sources", source));
   }
 
   renderLocationsCard(pane);
@@ -1376,13 +1755,15 @@ function overview(pane) {
   }
 
   if (["authors", "institutions", "sources", "topics", ...Object.keys(directoryWorkControls)].includes(recordEntity)) {
-    pane.append(button("查看该实体关联的已索引文献", () => navigateWorks(recordEntity, record.id), "secondary"));
+    const jumpWrap = node("div", undefined, "detail-actions");
+    jumpWrap.append(button("查看该实体关联的已索引文献", () => navigateWorks(recordEntity, record.id), "btn btn-sm"));
+    pane.append(jumpWrap);
   }
-  pane.append(node("p", `共 ${Object.keys(record).length} 个顶层字段；切换“全部字段”查看未经裁剪的完整 JSON。`, "subtle"));
+  pane.append(node("p", `共 ${Object.keys(record).length} 个顶层字段；切换「全部字段」查看未经裁剪的完整原始 JSON。`, "muted xsmall"));
 }
 
 function raw(pane) {
-  pane.replaceChildren(node("p", `${Object.keys(record).length} 个顶层字段 · 完整 API 响应，可下载保存。`, "field-summary"));
+  pane.replaceChildren(node("p", `${Object.keys(record).length} 个顶层字段 · 完整 API 原始响应，可下载保存。`, "muted small"));
   const pre = node("pre", recordText, "raw");
   pre.tabIndex = 0;
   pane.append(pre);
@@ -1398,12 +1779,12 @@ function relationExplanation(direction) {
     return "哪些文献引用了本文：从本地快照的参考关系反向查询，与本文是否有参考列表无关。源被引数不一定等于本地可查数量。";
   }
   if (direction === "related-works") {
-    return "来自 OpenAlex 快照的 related_works 推荐列表，不代表引用关系，也不是本地语义搜索。";
+    return "来自快照的 related_works 推荐列表，不代表引用关系，也不是本地语义搜索。";
   }
   const count = referenceCount();
   return `本文引用了哪些文献：${
     count === null ? "源记录未提供结构化参考文献列表" : `源记录包含 ${fmt(count)} 条参考标识`
-  }。目标详情从全库元数据读取，不受地学文本索引范围限制。`;
+  }。目标详情从全库元数据读取，不受文本索引范围限制。`;
 }
 
 function relations(pane) {
@@ -1411,6 +1792,7 @@ function relations(pane) {
   edgeCursor = null;
   edgeDirection = "references";
   edgeScope = "record";
+
   const actions = node("div", undefined, "detail-actions relation-switch");
   actions.setAttribute("role", "group");
   actions.setAttribute("aria-label", "引用关系方向");
@@ -1422,18 +1804,22 @@ function relations(pane) {
         edgeCursor = null;
         loadEdges(false);
       },
-      "secondary"
+      "btn btn-xs"
     );
     b.dataset.direction = value;
     b.setAttribute("aria-pressed", String(value === edgeDirection));
     actions.append(b);
   }
+  actions.append(
+    button("全屏时间轴图谱 ↗", () => openCitationNetwork(shortId(record.id)), "btn btn-xs btn-primary")
+  );
   pane.append(actions);
+
   if (currentVersionGroup?.state === "confirmed" && status?.version_groups?.group_metrics_ready) {
     const scopeBar = node("div", undefined, "scope-switch");
     scopeBar.setAttribute("role", "group");
     scopeBar.setAttribute("aria-label", "引文口径");
-    scopeBar.append(node("span", "引文口径：", "subtle"));
+    scopeBar.append(node("span", "引文口径：", "muted small"));
     for (const [val, lbl] of [
       ["record", "单记录 (record)"],
       ["group", "合并版本群 (group)"],
@@ -1442,7 +1828,7 @@ function relations(pane) {
         edgeScope = val;
         edgeCursor = null;
         loadEdges(false);
-      }, "quiet");
+      }, "btn btn-xs btn-ghost");
       sb.dataset.edgeScope = val;
       sb.setAttribute("aria-pressed", String(val === edgeScope));
       scopeBar.append(sb);
@@ -1454,7 +1840,7 @@ function relations(pane) {
   const list = node("div", undefined, "edge-list");
   list.id = "edge-list";
   list.setAttribute("aria-live", "polite");
-  const more = button("加载下一页", () => loadEdges(true), "secondary wide");
+  const more = button("加载下一页", () => loadEdges(true), "btn wide");
   more.id = "more-edges";
   more.hidden = true;
   pane.append(note, list, more);
@@ -1478,10 +1864,10 @@ function emptyRelations(direction) {
       );
     }
     if (record.type === "preprint" && !count) {
-      box.append(node("p", "当前为预印本记录：OpenAlex 对预印本参考列表的覆盖可能不完整；其他论文仍可引用它。这不代表所有 arXiv 文献都缺少参考关系。", "subtle"));
+      box.append(node("p", "当前为预印本记录：快照对预印本参考列表覆盖可能不完整；其他论文仍可引用它。", "muted small"));
     }
     if (record.referenced_works_count > 0 && !count) {
-      box.append(node("p", `源声明参考数为 ${fmt(record.referenced_works_count)}，但未提供可展开的参考标识。`, "subtle"));
+      box.append(node("p", `源声明参考数为 ${fmt(record.referenced_works_count)}，但未提供可展开的参考标识。`, "muted small"));
     }
   } else if (direction === "citations") {
     box.append(
@@ -1522,7 +1908,7 @@ async function loadEdges(more) {
     relationExplanation(direction) +
     (direction !== "related-works" && scope === "group" ? " 当前为版本群合并去重口径（scope=group）。" : "");
   if (!more) {
-    target.replaceChildren(node("p", "正在读取" + relationLabels[direction] + "…", "subtle"));
+    target.replaceChildren(node("p", "正在读取" + relationLabels[direction] + "…", "muted small"));
     moreButton.hidden = true;
   }
   target.setAttribute("aria-busy", "true");
@@ -1584,13 +1970,16 @@ async function loadTaxonomy() {
     const records = [];
     let cursor = "*";
     try {
+      const sel = entity === "fields" ? "id,display_name,domain" : "id,display_name";
       do {
-        const { data } = await request(`/v1/${entity}`, { per_page: "100", cursor, filter, select: "id,display_name" });
+        const { data } = await request(`/v1/${entity}`, { per_page: "100", cursor, filter, select: sel });
         records.push(...data.results);
         cursor = data.meta.next_cursor;
         if (records.length > 10000) throw new Error("学科目录超出预期规模。");
       } while (cursor);
       if (ticket !== taxonomyRevision) return;
+      if (entity === "domains") cachedDomains = records;
+      if (entity === "fields" && !filter) cachedFields = records;
       const select = $(id);
       const current = select.value;
       const first = select.options[0].cloneNode(true);
@@ -1611,10 +2000,12 @@ async function loadTaxonomy() {
 }
 
 function navigateWorks(entity, id, opts = {}) {
-  $("data-source").value = "openalex";
+  switchView("search");
+  setDataMode("merged");
   for (const name of stateFields) {
     if (["entity", "data-source", "search-field", "search-scope"].includes(name)) continue;
     const el = $(name);
+    if (!el) continue;
     if (el.type === "checkbox") el.checked = false;
     else if (el.options) el.selectedIndex = 0;
     else el.value = "";
@@ -1790,7 +2181,6 @@ function bindAutocomplete() {
     input.addEventListener("blur", () => setTimeout(closeMenu, 150));
   }
 
-  // Keep lightweight datalist suggestions for small directories (country/license/language)
   for (const [inputId, listId, entity] of [
     ["country-filter", "country-options", "countries"],
     ["license-filter", "license-options", "licenses"],
@@ -1834,10 +2224,15 @@ function saveQuery() {
   const params = new URLSearchParams();
   for (const id of stateFields) {
     const el = $(id);
+    if (!el) continue;
     const v = el.type === "checkbox" ? (el.checked ? "1" : "") : el.value;
     if (v) params.set(id, v);
   }
-  history.replaceState(null, "", "?" + params);
+  if (dataMode === "baseline" || dataMode === "overlay_only") {
+    params.set("data-mode", dataMode);
+  }
+  const qStr = params.toString();
+  history.replaceState(null, "", (qStr ? "?" + qStr : location.pathname) + location.hash);
 }
 
 function restoreQuery(searchStr = location.search) {
@@ -1845,7 +2240,7 @@ function restoreQuery(searchStr = location.search) {
   for (const id of stateFields) {
     const value = params.get(id);
     const el = $(id);
-    if (value !== null) {
+    if (el && value !== null) {
       if (el.options && ![...el.options].some(option => option.value === value)) {
         if (Object.values(taxonomyControls).includes(id)) {
           const option = node("option", value);
@@ -1858,6 +2253,14 @@ function restoreQuery(searchStr = location.search) {
       if (el.type === "checkbox") el.checked = value === "1";
       else el.value = value;
     }
+  }
+  const urlMode = params.get("data-mode");
+  if ($("data-source")?.value === "arxiv") {
+    setDataMode("arxiv", false);
+  } else if (urlMode === "baseline" || urlMode === "overlay_only") {
+    setDataMode(urlMode, false);
+  } else {
+    setDataMode("merged", false);
   }
 }
 
@@ -1881,10 +2284,15 @@ async function createExport(selected, customIds = null) {
     if ($("export-select").value.trim()) payload.select = $("export-select").value.trim();
     if ($("export-columns").value.trim()) payload.csv_fields = $("export-columns").value.split(",").map(x => x.trim());
     await request("/v1/exports", null, payload);
-    $("export-panel").open = true;
+    workbench.open("exports", true);
     await refreshExports();
     toast("已提交服务端导出任务");
   } catch (error) {
+    if (error?.status === 401) {
+      $("workspace").hidden = true;
+      $("connection").hidden = false;
+      $("api-key")?.focus();
+    }
     message(error.message);
   }
 }
@@ -1902,6 +2310,11 @@ async function downloadExport(job, name) {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (error) {
+    if (error?.status === 401) {
+      $("workspace").hidden = true;
+      $("connection").hidden = false;
+      $("api-key")?.focus();
+    }
     message(error.message);
   }
 }
@@ -1912,45 +2325,56 @@ async function refreshExports() {
     const { data } = await request("/v1/exports");
     const root = $("export-jobs");
     root.replaceChildren();
-    const names = { queued: "排队", running: "运行", paused: "暂停", cancelled: "已取消", failed: "失败", completed: "完成" };
+    const names = { queued: "排队", running: "运行中", paused: "暂停", cancelled: "已取消", failed: "失败", completed: "已完成" };
+    if (!data.results?.length) {
+      root.append(node("p", "当前暂无服务端导出任务。", "muted small"));
+      return;
+    }
     for (const job of data.results) {
-      const row = node("article", undefined, "edge-item");
+      const row = node("article", undefined, "wb-card");
       row.dataset.jobId = job.id;
-      row.append(
+      const head = node("div", undefined, "wb-card-head");
+      head.append(
+        node("strong", `任务 ${job.id.slice(-8)} · ${new Date(job.created * 1000).toLocaleString("zh-CN")}`),
         node(
-          "p",
-          `任务 ${job.id.slice(-8)} · ${new Date(job.created * 1000).toLocaleString("zh-CN")} · ${names[job.state] || job.state} · ${fmt(
-            job.exported
-          )} 篇 · 缺 DOI ${fmt(job.missing_doi)} · ${job.generation}`
+          "span",
+          names[job.state] || job.state,
+          job.state === "completed" ? "badge badge-ok" : job.state === "failed" ? "badge badge-crit" : "badge badge-info"
         )
       );
-      if (job.error) row.append(node("p", job.error, "subtle"));
+      row.append(
+        head,
+        node("p", `已导出 ${fmt(job.exported)} 篇 · 缺 DOI ${fmt(job.missing_doi)} · 版本 ${job.generation}`, "muted small")
+      );
+      if (job.error) row.append(node("p", job.error, "wb-alert"));
+      const acts = node("div", undefined, "detail-actions");
       if (!["completed", "cancelled", "failed", "paused"].includes(job.state)) {
-        row.append(
-          button("取消", async () => {
+        acts.append(
+          button("取消任务", async () => {
             try {
               await request(`/v1/exports/${job.id}/cancel`, null, {});
               refreshExports();
             } catch (error) {
               message(error.message);
             }
-          })
+          }, "btn btn-xs")
         );
       }
       if (["cancelled", "paused", "failed"].includes(job.state)) {
-        row.append(
-          button("恢复", async () => {
+        acts.append(
+          button("恢复任务", async () => {
             try {
               await request(`/v1/exports/${job.id}/resume`, null, {});
               refreshExports();
             } catch (error) {
               message(error.message);
             }
-          })
+          }, "btn btn-xs btn-primary")
         );
       }
-      for (const f of job.files) row.append(button(f.name, () => downloadExport(job.id, f.name), "quiet"));
-      if (job.state === "completed") row.append(button("下载 manifest", () => downloadExport(job.id, "manifest.json"), "quiet"));
+      for (const f of job.files) acts.append(button(`下载 ${f.name}`, () => downloadExport(job.id, f.name), "btn btn-xs"));
+      if (job.state === "completed") acts.append(button("下载 manifest.json", () => downloadExport(job.id, "manifest.json"), "btn btn-xs btn-ghost"));
+      row.append(acts);
       root.append(row);
     }
   } catch (error) {
@@ -1960,21 +2384,26 @@ async function refreshExports() {
 
 function updateSource() {
   const arxiv = $("data-source").value === "arxiv";
-  $("arxiv-category-label").hidden = !arxiv;
-  $("arxiv-author-label").hidden = !arxiv;
+  if ($("arxiv-inline-bar")) $("arxiv-inline-bar").hidden = !arxiv;
   $("arxiv-category").disabled = !arxiv;
   $("arxiv-author").disabled = !arxiv;
-  $("collections").closest("aside").hidden = arxiv;
+
+  document.querySelectorAll("[data-data-mode]").forEach(b => {
+    const targetMode = arxiv ? "arxiv" : dataMode === "arxiv" ? "merged" : dataMode;
+    b.classList.toggle("active", b.dataset.dataMode === targetMode);
+  });
+  if (!arxiv && dataMode === "arxiv") dataMode = "merged";
+
   if (arxiv) {
     $("entity").value = "works";
     $("entity").disabled = true;
     $("search-scope").disabled = true;
     $("advanced-filters").hidden = true;
-    for (const id of ["year", "sort", "author-query"]) $(id).disabled = false;
+    for (const id of ["year", "sort"]) $(id).disabled = false;
     for (const option of $("search-field").options) {
       option.disabled = !["all", "title", "abstract", "author"].includes(option.value);
     }
-    if ($("search-field").selectedOptions[0].disabled) $("search-field").value = "all";
+    if ($("search-field").selectedOptions[0]?.disabled) $("search-field").value = "all";
     $("sort").options[1].textContent = "首次提交：从新到旧";
     $("sort").options[2].disabled = true;
     if ($("sort").options[3]) $("sort").options[3].disabled = true;
@@ -1984,19 +2413,25 @@ function updateSource() {
     }
     if (["cited_by_count:desc", "group_cited_by_groups:desc"].includes($("sort").value)) $("sort").value = "";
     $("query").placeholder = "输入 arXiv 题名、作者或 arXiv ID";
-    $("search-note").textContent = "arXiv 独立检索；年份指 v1 首次提交年份。切换来源不会混合计数和排序。";
     $("coverage-note").textContent = status?.arxiv?.ready
-      ? `arXiv ${fmt(status.arxiv.count)} 篇 · ${status.arxiv.min_year} 年及以后 · ${status.arxiv.release}`
-      : "arXiv 来源尚未发布或不可用；OpenAlex 可继续使用。";
+      ? `arXiv ${fmt(status.arxiv.count)} 篇 · ${status.arxiv.min_year}+ · ${status.arxiv.release}`
+      : "arXiv 来源尚未发布或不可用";
   } else {
-    $("entity").disabled = false;
+    $("entity").disabled = dataMode === "overlay_only";
     $("advanced-filters").hidden = false;
+    $("search-scope").disabled = $("entity").value !== "works" || dataMode === "overlay_only";
     $("sort").options[1].textContent = "年份：从新到旧";
-    $("sort").options[2].disabled = false;
-    const foldingReady = !!status?.version_groups?.search_folding && $("entity").value === "works";
+    $("sort").options[2].disabled = $("entity").value !== "works";
+    const foldingReady = !!status?.version_groups?.search_folding && $("entity").value === "works" && dataMode !== "overlay_only";
     if ($("sort").options[3]) $("sort").options[3].disabled = !foldingReady;
-    if ($("fold-versions")) $("fold-versions").disabled = !foldingReady;
-    $("query").placeholder = "输入题名、摘要关键词、DOI 或 OpenAlex ID";
+    if ($("fold-versions")) {
+      $("fold-versions").disabled = !foldingReady;
+      if (!foldingReady) $("fold-versions").checked = false;
+    }
+    $("query").placeholder =
+      dataMode === "overlay_only"
+        ? "输入关键词检索最新增量，或留空直接点击「检索」浏览最新入库文献"
+        : "输入题名、摘要关键词、DOI、W-ID、OVL:... 或 arXiv ID";
   }
 }
 
@@ -2035,7 +2470,7 @@ async function searchArxiv(more, revision, t0 = performance.now()) {
   if (!data.results.length && !more) $("results").append(node("p", "没有匹配的 arXiv 记录。", "empty"));
   $("result-count").textContent = `${fmt(data.meta.count)} 条 · arXiv`;
   const elapsed = Math.max(1, Math.round(performance.now() - t0));
-  if ($("query-timing")) $("query-timing").textContent = `耗时 ${elapsed} ms`;
+  if ($("query-timing")) $("query-timing").textContent = `${elapsed} ms`;
   if (!more) {
     recordSearchHistory({ label: `arXiv · ${value || $("arxiv-category").value.trim() || "检索"}`, search: location.search || "?" });
   }
@@ -2063,7 +2498,7 @@ async function loadArxiv(value, replaceResults = false, preferPublication = true
     if (preferPublication && preferred) {
       await loadDetail("works", preferred, "openalex", false, false, null, fromBack);
       if (record?.id?.endsWith(preferred)) {
-        $("detail").prepend(button("当前为已确认发表版 · 切换到 arXiv 预印本", () => loadArxiv(value, false, false)));
+        $("detail").prepend(button("当前为已确认发表版 · 切换到 arXiv 预印本", () => loadArxiv(value, false, false), "btn btn-xs"));
       }
     } else {
       record = preprint;
@@ -2085,19 +2520,41 @@ async function loadArxiv(value, replaceResults = false, preferPublication = true
   }
 }
 
+const citationNetwork = initCitationNetwork({
+  request,
+  status: () => status,
+  publicLithubUrl: () => publicLithubUrl,
+  toast,
+  onBasketChanged: () => workbench?.refreshBadge(),
+  openDetailInSearch: workId => {
+    switchView("search");
+    loadDetail("works", workId);
+  },
+  onFocalChanged: focalId => {
+    if (activeView === "network" && focalId) {
+      history.replaceState(null, "", `${location.pathname}${location.search}#view=network&id=${encodeURIComponent(focalId)}`);
+    }
+  },
+});
+
 const workbench = initWorkbench({
   request,
   status: () => status,
   capabilities: () => capabilities,
+  switchView,
+  refreshExports,
+  openCitationNetwork,
   loadDetail: (entity, id) => {
-    workbench.close();
+    switchView("search");
     loadDetail(entity, id);
   },
   toast,
   createServerExport: ids => createExport(true, ids),
   applyHistory: searchStr => {
+    switchView("search");
     for (const id of stateFields) {
       const el = $(id);
+      if (!el) continue;
       if (el.type === "checkbox") el.checked = false;
       else if (el.options) el.selectedIndex = 0;
       else el.value = "";
@@ -2113,19 +2570,67 @@ const workbench = initWorkbench({
   },
 });
 
-// Wire top-level workbench buttons
-for (const btn of document.querySelectorAll("[data-workbench-tab]")) {
-  btn.addEventListener("click", () => workbench.open(btn.dataset.workbenchTab));
+// Wire Left Observatory Rail view navigation
+for (const btn of document.querySelectorAll(".nav-item[data-view]")) {
+  btn.addEventListener("click", () => {
+    const v = btn.dataset.view;
+    switchView(v);
+    if (v === "workbench") workbench.open(workbench.activeTab() || "batch", false);
+  });
 }
 
-// Keyboard shortcut: press '/' outside inputs to focus search
+// Wire Workbench sub-tabs
+for (const btn of document.querySelectorAll("[data-workbench-tab]")) {
+  btn.addEventListener("click", () => workbench.open(btn.dataset.workbenchTab, true));
+}
+
+// Wire 3-way Snapshot/Overlay/arXiv data-mode segmented buttons
+for (const btn of document.querySelectorAll("[data-data-mode]")) {
+  btn.addEventListener("click", () => {
+    const nextMode = btn.dataset.dataMode;
+    if (nextMode === dataMode) return;
+    setDataMode(nextMode, true);
+    invalidateQuery();
+    selectedWorks.clear();
+    loadedWorks.clear();
+    saveQuery();
+    if (nextMode === "overlay_only" && !$("query").value.trim()) {
+      search(null);
+    }
+  });
+}
+
+// Wire Quick Export button in Search Results toolbar
+$("btn-goto-export")?.addEventListener("click", () => {
+  workbench.open("exports", true);
+});
+
+// Wire Global Topbar Quick Jump Form
+$("quick-jump-form")?.addEventListener("submit", e => {
+  e.preventDefault();
+  const q = ($("quick-jump-input")?.value || "").trim();
+  if (!q) return;
+  const idCand = identifier(q, "works");
+  if (activeView === "network" && idCand && idCand.entity === "works") {
+    openCitationNetwork(idCand.value);
+    return;
+  }
+  switchView("search");
+  if (dataMode === "arxiv") setDataMode("merged", true);
+  $("query").value = q;
+  invalidateQuery();
+  search(null);
+});
+
+// Keyboard shortcut: press '/' outside inputs to focus active search box
 document.addEventListener("keydown", e => {
   if (e.key === "/" && !e.ctrlKey && !e.metaKey && !e.altKey) {
     const tag = document.activeElement?.tagName;
     if (!["INPUT", "TEXTAREA", "SELECT"].includes(tag) && !$("workspace").hidden) {
       e.preventDefault();
-      $("query").focus();
-      $("query").select();
+      const targetInput = activeView === "search" ? $("query") : activeView === "network" ? $("network-seed-input") : $("quick-jump-input");
+      targetInput?.focus();
+      targetInput?.select?.();
     }
   }
 });
@@ -2153,20 +2658,39 @@ $("entity").addEventListener("change", () => {
 $("connect-form").addEventListener("submit", connect);
 $("search-form").addEventListener("submit", event => search(event));
 $("more-results").addEventListener("click", () => search(null, true));
-$("refresh-status").addEventListener("click", () => refreshStatus().then(() => message()).catch(error => message(error.message)));
+$("refresh-status").addEventListener("click", () =>
+  refreshStatus()
+    .then(() => {
+      message();
+      if (activeView === "foundation") switchView("foundation", false);
+      toast("已刷新快照与增量状态");
+    })
+    .catch(error => message(error.message))
+);
 $("disconnect").addEventListener("click", () => {
   sessionStorage.removeItem("openalex-key");
   location.reload();
 });
 $("search-form").addEventListener("input", invalidateQuery);
-$("fold-versions")?.addEventListener("change", invalidateQuery);
+$("oa-only")?.addEventListener("change", () => {
+  invalidateQuery();
+  saveQuery();
+});
+$("fold-versions")?.addEventListener("change", () => {
+  invalidateQuery();
+  saveQuery();
+});
 $("clear-filters").addEventListener("click", () => {
   for (const id of stateFields) {
     if (["entity", "query", "data-source"].includes(id)) continue;
     const el = $(id);
+    if (!el) continue;
     if (el.type === "checkbox") el.checked = false;
     else if (el.options) el.selectedIndex = 0;
     else el.value = "";
+  }
+  if (dataMode === "baseline" || dataMode === "overlay_only") {
+    setDataMode("merged", true);
   }
   chooseEntity($("entity").value);
   invalidateQuery();
@@ -2183,18 +2707,19 @@ $("export-query").addEventListener("click", () => createExport(false));
 $("export-selected").addEventListener("click", () => createExport(true));
 $("refresh-exports").addEventListener("click", refreshExports);
 $("data-source").addEventListener("change", () => {
+  setDataMode($("data-source").value === "arxiv" ? "arxiv" : "merged", false);
   chooseEntity("works");
   invalidateQuery();
   selectedWorks.clear();
   loadedWorks.clear();
   $("results").replaceChildren();
-  $("result-count").textContent = "";
+  $("result-count").textContent = "尚未检索";
   if ($("query-timing")) $("query-timing").textContent = "";
   updateSelection();
   saveQuery();
 });
 $("export-panel").addEventListener("toggle", () => {
-  if ($("export-panel").open) refreshExports();
+  if ($("export-panel").open && !$("export-panel").hidden) refreshExports();
 });
 
 bindAutocomplete();
@@ -2205,16 +2730,15 @@ if ([...$("advanced-filters").querySelectorAll("input,select")].some(el => (el.t
 updateSelection();
 
 async function initializeConnection() {
-  if (key) return connect().then(refreshExports);
-  try {
-    const response = await fetch("/status");
-    if (response.ok) await connect().then(refreshExports);
-  } catch {
-    message("暂时无法连接文献库，请稍后重试。");
+  await connect();
+  if (!$("workspace").hidden) {
+    refreshExports();
   }
 }
 
 initializeConnection();
 setInterval(() => {
-  if (!$("workspace").hidden && $("export-panel").open && !document.hidden) refreshExports();
+  if (!$("workspace").hidden && activeView === "workbench" && !$("export-panel").hidden && !document.hidden) {
+    refreshExports();
+  }
 }, 5000);

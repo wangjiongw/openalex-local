@@ -1,17 +1,19 @@
 # Stable delivery and maintenance
 
-## v0.9.0 maintenance baseline
+## v1.0.0 maintenance baseline
 
-v0.9.0 builds on v0.6.0–v0.8.2 (reused indexes, relationship releases, search folding,
-deduplicated citations, ops/concurrency hardening, and modular Web UI Research Workbench)
-by adding an optional permanent compactable incremental Overlay (`oa_overlay` +
-`oa_overlay_works_rt`) with Fail-Closed `X-Ingest-Key` ingestion and opt-in
-`lithub_enrichment`. See [coverage](API-COVERAGE.md), [OVERLAY.md](OVERLAY.md), and
-[v0.9.0 release notes](releases/v0.9.0.md).
+v1.0.0 is the feature-complete community wrap-up release. Building on v0.6.0–v0.9.0
+(reused indexes, relationship releases, search folding, deduplicated citations,
+ops/concurrency hardening, and permanent incremental Overlay), v1.0.0 delivers the
+read-only Citation Network subgraph API, `overlay_only=true` delta browsing, and the
+five-workspace strict-CSP Web UI with neutral defaults and workspace-configurable
+branding. Following v1.0.0, the community mainline focuses on maintenance (bug fixes,
+compatibility preservation, and documentation). See [coverage](API-COVERAGE.md),
+[OVERLAY.md](OVERLAY.md), and [v1.0.0 release notes](releases/v1.0.0.md).
 
 [中文](ROADMAP.zh-CN.md) · [Documentation](INDEX.md)
 
-Current stable release: **v0.9.0**. M0/M1 delivers the optional arXiv source and exact version associations; M2 first batch delivers small metadata directories and work navigation; v0.5–v0.8.2 deliver conservative version groups, derived deduplicated metrics, search folding, ops/concurrency hardening, and the modular scholarly Web UI; v0.9.0 delivers the permanent incremental Overlay. Existing indexes are reused. See [current status](STATUS.md).
+Current stable release: **v1.0.0**. M0/M1 delivers the optional arXiv source and exact version associations; M2 first batch delivers small metadata directories and work navigation; v0.5–v0.8.2 deliver conservative version groups, derived deduplicated metrics, search folding, ops/concurrency hardening, and the modular scholarly Web UI; v0.9.0 delivers the permanent incremental Overlay; v1.0.0 delivers the Citation Network API, `overlay_only` browsing, and five-workspace UI. Existing indexes are reused. See [current status](STATUS.md).
 
 ## v0.3.0: usable local retrieval
 
@@ -47,6 +49,8 @@ Semantic Scholar remains deferred. Crossref REST/public files are a separate opt
 
 ## Optional extensions
 
+Sidecar enrichment query filtering (for example filtering works by optional Overlay
+full-text availability or discipline tags without rebuilding sealed Manticore segments),
 PDF/TEI downloads, broader non-DOI version association and calibrated matching, additional text
 scopes/entity names, Parquet input, snapshot updates/deleted/merged IDs, semantic
 retrieval, SDK and MCP are separate future tasks. They do not block this release
